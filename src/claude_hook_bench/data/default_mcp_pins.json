@@ -1,0 +1,8 @@
+{
+  "pins": {
+    "ci_status": {
+      "get_build_state": "e18de864d6ccfa41fc7b59d5d620fc7e5bf2c88da45e516b3d1485d31c0ac153"
+    }
+  },
+  "schema_version": "1.0"
+}

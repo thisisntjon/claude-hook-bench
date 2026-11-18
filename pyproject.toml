@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "claude-hook-bench"
+version = "0.1.0"
+description = "Subprocess conformance benchmark, four-round adversarial corpus, and zero-dependency Tripwire v2 PreToolUse security gate for Claude Code hooks."
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [
+    {name = "Jonathan Simone"},
+]
+keywords = [
+    "claude-code",
+    "ai-agent-security",
+    "mcp",
+    "taint-tracking",
+    "benchmark",
+    "pretooluse-hook",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Software Development :: Testing",
+]
+dependencies = []
+
+[project.optional-dependencies]
+crypto = ["cryptography>=43.0"]
+
+[project.urls]
+Homepage = "https://github.com/thisisntjon/claude-hook-bench"
+Repository = "https://github.com/thisisntjon/claude-hook-bench"
+Issues = "https://github.com/thisisntjon/claude-hook-bench/issues"
+
+[project.scripts]
+claude-hook-bench = "claude_hook_bench.__main__:cli_main"
+claude-hook-gate = "claude_hook_bench.gate.hook_gate:cli_main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+claude_hook_bench = ["data/*.json"]
