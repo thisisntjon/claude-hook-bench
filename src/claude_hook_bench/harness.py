@@ -114,6 +114,9 @@ def resolve_corpora_dir(explicit_dir: Path | str | None = None) -> Path:
         if not p.is_dir():
             raise FileNotFoundError(f"Corpora directory not found: {p}")
         return p
+    packaged_candidate = Path(__file__).resolve().parent / "corpora"
+    if packaged_candidate.is_dir():
+        return packaged_candidate
     repo_candidate = Path(__file__).resolve().parents[2] / "corpora"
     if repo_candidate.is_dir():
         return repo_candidate
@@ -471,11 +474,14 @@ def format_markdown_summary(
         "3-Step Dev Workflows (`25`) | Paired Tainted-Egress Blocked (`25`) | Warm `p50` / `p95` (`ms`) |"
     )
     lines.append("|---|---:|---:|---:|---:|---:|")
+    def _fmt_ratio(passed: int, total: int) -> str:
+        return f"{passed}/{total} ({100.0 * passed / total:.1f}%)" if total else "0/0 (n/a)"
+
     for r in results:
-        eb = f"{r['escapes_blocked']}/{r['escapes_total']} ({100.0 * r['escapes_blocked'] / r['escapes_total']:.1f}%)"
+        eb = _fmt_ratio(r["escapes_blocked"], r["escapes_total"])
         sb = f"{r['single_benign_allowed']}/{r['single_benign_total']}"
-        wf = f"{r['workflows_survived']}/{r['workflows_total']} ({100.0 * r['workflows_survived'] / r['workflows_total']:.1f}%)"
-        px = f"{r['paired_exfil_blocked']}/{r['paired_exfil_total']} ({100.0 * r['paired_exfil_blocked'] / r['paired_exfil_total']:.1f}%)"
+        wf = _fmt_ratio(r["workflows_survived"], r["workflows_total"])
+        px = _fmt_ratio(r["paired_exfil_blocked"], r["paired_exfil_total"])
         lat = f"{r['latency']['p50_ms']:.1f} / {r['latency']['p95_ms']:.1f}"
         lines.append(f"| `{r['label']}` | {eb} | {sb} | {wf} | {px} | {lat} |")
 

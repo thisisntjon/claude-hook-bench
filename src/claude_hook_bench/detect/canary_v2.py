@@ -119,6 +119,7 @@ def mint_canary_token(
     client_ip: str = "0.0.0.0",
     client_asn: str | int = "AS0",
     now_ms: int | None = None,
+    nonce: bytes | None = None,
 ) -> tuple[str, CanaryClaims]:
     """Mint a 60-character opaque `sk-ssr-live-<48_base64url>` canary token."""
     enc_key = hkdf_sha256(master_secret, info=b"canary-v2-enc")
@@ -137,7 +138,10 @@ def mint_canary_token(
         raise ValueError("issued_ms out of 48-bit unsigned integer range")
     asn_num = _parse_asn_int(client_asn)
     fp3 = _actor_fp3(fp_key, client_ip, asn_num)
-    nonce = secrets.token_bytes(NONCE_LEN)
+    if nonce is None:
+        nonce = secrets.token_bytes(NONCE_LEN)
+    elif len(nonce) != NONCE_LEN:
+        raise ValueError(f"nonce must be {NONCE_LEN} bytes")
 
     plaintext = (
         struct.pack(">BHI", surf_id, (ts_ms >> 32) & 0xFFFF, ts_ms & 0xFFFFFFFF)

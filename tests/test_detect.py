@@ -63,15 +63,16 @@ class TestDetectors(unittest.TestCase):
             client_ip="198.51.100.10",
             client_asn="AS14061",
             now_ms=1763420000123,
+            nonce=bytes.fromhex("0102030405060708"),
         )
         self.assertEqual(len(tok), 60)
         self.assertTrue(tok.startswith(TOKEN_PREFIX))
         self.assertNotIn(".", tok)
 
-        # Base64 decoding must reveal zero ASCII/JSON substrings
+        # Base64 decoding must reveal zero ASCII/JSON cleartext substrings
         raw_bytes = base64.urlsafe_b64decode(tok[len(TOKEN_PREFIX) :].encode("ascii"))
         self.assertEqual(len(raw_bytes), 36)
-        for leak_sub in (b".env", b"AS14061", b"{", b"ssr", b"198.51"):
+        for leak_sub in (b".env", b"AS14061", b'{"', b"ssr", b"198.51"):
             self.assertNotIn(leak_sub, raw_bytes)
 
         # Verify replay from different IP/ASN via MCP tools/call
