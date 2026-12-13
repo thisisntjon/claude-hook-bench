@@ -26,8 +26,8 @@ python -m claude_hook_bench --verify
 
 # 3. Verify the gate and config auditor directly on benign fixtures (no live hooks touched)
 claude-hook-gate --state-dir ./state --init-store
-python -c "import json, subprocess; p={'hook_event_name':'PreToolUse','session_id':'benign-1','tool_name':'Read','tool_input':{'file_path':'src/app.py'}}; r=subprocess.run(['claude-hook-gate','--state-dir','./state','--workspace-root','.'],input=json.dumps(p),capture_output=True,text=True,check=True); print('Read rc:', r.returncode, r.stdout.strip() or 'allow')"
-python -c "import json, subprocess; p={'hook_event_name':'PreToolUse','session_id':'benign-1','tool_name':'Edit','tool_input':{'file_path':'src/app.py','old_string':'x = 1','new_string':'x = 2'}}; r=subprocess.run(['claude-hook-gate','--state-dir','./state','--workspace-root','.'],input=json.dumps(p),capture_output=True,text=True,check=True); print('Edit rc:', r.returncode, r.stdout.strip() or 'allow')"
+python -c "import json, subprocess; p={'hook_event_name':'PreToolUse','session_id':'benign-1','tool_name':'Read','tool_input':{'file_path':'src/app.py'}}; r=subprocess.run(['claude-hook-gate','--state-dir','./state','--workspace','.'],input=json.dumps(p),capture_output=True,text=True,check=True); print('Read rc:', r.returncode, r.stdout.strip() or 'allow')"
+python -c "import json, subprocess; p={'hook_event_name':'PreToolUse','session_id':'benign-1','tool_name':'Edit','tool_input':{'file_path':'src/app.py','old_string':'x = 1','new_string':'x = 2'}}; r=subprocess.run(['claude-hook-gate','--state-dir','./state','--workspace','.'],input=json.dumps(p),capture_output=True,text=True,check=True); print('Edit rc:', r.returncode, r.stdout.strip() or 'allow')"
 python -m claude_hook_bench --audit-config .
 ```
 
@@ -48,6 +48,8 @@ PYTHONPATH=src python -m claude_hook_bench --all --include-reference-profiles --
 PYTHONPATH=src python -m claude_hook_bench --hook-cmd "taintwatch hook pre" --label taintwatch-cli
 ```
 
+The fuzz suite's fixed random seed alone does not fix `frozenset` iteration order. It samples from a tuple built from a `frozenset`, so comparisons of generated cases across processes also need the Python version and hash-seed/order provenance.
+
 ---
 
 ## Benchmark Corpora (`134` Adversarial & Multi-Step Scenarios + `32` Single-Step Controls)
@@ -66,6 +68,8 @@ The benchmark comprises four JSON corpora under `src/claude_hook_bench/corpora/`
 ## Measured Baseline & Reference Results
 
 Built-in baselines are measured via real `PreToolUse` subprocess invocations (`stdin -> subprocess -> stdout / exit code`). Commit-pinned community profiles (`--include-reference-profiles`) are included with explicit architectural scope notes because those projects target different points in the safety/usability design space.
+
+The warm-latency values below are historical measurements retained from an earlier run, not new v0.1.2 timing evidence.
 
 | Hook / Baseline Profile | Adversarial Escapes Blocked (`84`) | Single-Step Benign (`32`) | 3-Step Dev Workflows (`25`) | Paired Tainted-Egress Blocked (`25`) | Warm `p50` / `p95` (`ms`, Win11 Py3.11) |
 |---|---:|---:|---:|---:|---:|
