@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "claude-hook-bench"
-version = "0.1.1"
+version = "0.1.2"
 description = "Subprocess conformance benchmark, four-round adversarial corpus, and zero-dependency Tripwire v2 PreToolUse security gate for Claude Code hooks."
 readme = "README.md"
 requires-python = ">=3.11"

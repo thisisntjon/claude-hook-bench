@@ -1,7 +1,4 @@
 """Tripwire v2 PreToolUse hook gate, WAL taint store, and Ed25519 approval verifier."""
-from __future__ import annotations
-
-from typing import Any
 
 __all__ = [
     "DOMAIN_PREFIX",
@@ -21,7 +18,7 @@ __all__ = [
 ]
 
 
-def __getattr__(name: str) -> Any:
+def __getattr__(name: str) -> object:
     if name in (
         "DOMAIN_PREFIX",
         "ActionRequest",
@@ -47,4 +44,3 @@ def __getattr__(name: str) -> Any:
 
         return getattr(taint_store, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-

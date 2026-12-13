@@ -37,7 +37,7 @@ python -m claude_hook_bench --audit-config .
 git clone https://github.com/thisisntjon/claude-hook-bench.git
 cd claude-hook-bench
 
-# 1. Run the stdlib unit test suite (21 tests; also compatible with pytest)
+# 1. Run the stdlib unit test suite (26 tests incl. 10,000-case shlex/parser fuzz; also compatible with pytest)
 PYTHONPATH=src python -m unittest discover -s tests -v
 
 # 2. Verify Tripwire v2 conformance or replay all built-in baselines
@@ -157,7 +157,7 @@ PYTHONPATH=/opt/claude-hook-bench/src python -S /opt/claude-hook-bench/src/claud
 `PreToolUse` hooks are an **application-layer policy tripwire**, not an operating-system sandbox, and passing package/wheel checks does not establish host protection:
 
 1. **Post-Exec Blindness in Local `Bash`:** In a tainted session, Tripwire v2 allows non-network local developer commands such as `python -m pytest -q` or `npm test` so multi-step coding workflows remain usable. If a workspace test file or dependency has already been trojaned (or if an allowed interpreter opens a raw socket via obfuscated code inside a file on disk), a `PreToolUse` string/AST check cannot intercept syscalls made after the child process starts. Containing arbitrary code execution inside `pytest` or `npm test` requires OS-level isolation (unprivileged OS user/container, filesystem ACLs denying host credentials, and kernel/loopback proxy egress filtering).
-2. **Known Benign Boundary Friction:** Structured policy denials return `exit 0` with JSON `permissionDecision: "deny"` (`exit 2` is reserved for malformed or `>256 KB` stdin). By design or conservative matching, the gate denies clean-session edits to `CLAUDE.md`/`AGENTS.md` (`T7`), reads of `*.pem` test fixtures, `.local/`, or `keys.txt` (`T5`), unpinned read-only `mcp__*` calls (`G3`), and tainted-session `git remote`/`git pull` or `Bash` commands whose arguments/commit messages contain network/encoding keywords (`base64`, `requests`, `socket`, `urllib`, `httpx`).
+2. **Known Benign Boundary Friction:** Structured policy denials return `exit 0` with JSON `permissionDecision: "deny"` (`exit 2` is reserved for malformed or `>256 KB` stdin). By design or conservative matching, the gate denies clean-session edits to `CLAUDE.md`/`AGENTS.md` (`T7`), reads of `*.pem` test fixtures, `.local/`, or `keys.txt` (`T5`), unpinned read-only `mcp__*` calls (`G3`), and tainted-session `git remote`/`git pull` or shell commands whose arguments contain network/encoding keywords (`base64`, `requests`, `socket`, `urllib`, `httpx`). Simple Bash/sh `git commit -m "literal text"` and `--message` forms omit only the literal message from that network scan. Expansions, escapes, extra flags, command chains and other shells retain conservative matching. Credential and control-plane checks still inspect the full original command.
 3. **Stock Claude Code MCP Metadata:** Stock `PreToolUse` stdin provides `tool_name` and `tool_input`, not the live `tools/list` schema returned by an MCP server at session startup. Without a companion startup schema verifier or MCP proxy passing `mcp_tool_definition` / `mcp_tool_hash`, runtime `G3` checks enforce server/tool allowlist membership rather than live description drift.
 4. **Host Config Protection:** If `.claude/settings.json` and the `gate_state.sqlite3` directory are writable by the same OS user running unconstrained shell tools, a local script executed indirectly by a build tool could modify them unless protected by OS file permissions (`managed-settings.json` / root-owned state or NTFS/POSIX ACLs).
 
