@@ -46,7 +46,7 @@ jobs:
           else
             VPY="$RUNNER_TEMP/clean_venv/Scripts/python.exe"
           fi
-          "$VPY" -m pip install --no-deps "$RUNNER_TEMP/wheelhouse"/claude_hook_bench-*.whl
+          env -u PYTHONPATH "$VPY" -m pip install --no-deps "$RUNNER_TEMP/wheelhouse"/claude_hook_bench-*.whl
           mkdir -p "$RUNNER_TEMP/outside_cwd"
           cd "$RUNNER_TEMP/outside_cwd"
           env -u PYTHONPATH "$VPY" -m claude_hook_bench --verify
