@@ -4,13 +4,13 @@ I built a standalone benchmark and reference application-layer gate for inspecti
 
 The exact v0.1.2 wheel passed six generated installed-workflow checks on one Windows/Python 3.11.9 environment. A separate warm subprocess run had a 46.46 ms median against an 80 ms bar, with 20 calls after three warmups. [Read the qualification, artifact hashes and limits](QUALIFICATION.md). These are local observations, not external reproduction, adoption or a general defense score.
 
-This source documentation is a correction candidate. Public source and download availability have not been established. The original v0.1.2 wheel and tag remain unchanged, including the older README embedded in wheel metadata. [Release and erratum instructions](RELEASE.md) identify the exact assets and remaining delivery conditions.
+This source documentation corrects the original v0.1.2 README. The runtime wheel and tag remain unchanged, including the older README embedded in wheel metadata. [Release and erratum instructions](RELEASE.md) identify the exact runtime, fixed delivery targets and checks required before relying on a download.
 
 ## Install, classify and inspect
 
 Python 3.11+ is required. The reference gate's normal path uses the standard library; the optional signed-approval feature has a separate dependency. The example below classifies generated payloads, not actual tool executions, and does not modify live hooks.
 
-Once the reviewed assets have been delivered, place the exact wheel in a local `wheelhouse` folder and its accompanying `wheel-requirements.txt` beside that folder. The requirements file is a separate asset, not part of the wheel. [Expected hashes](RELEASE.md#immutable-assets) are supplied before installation. No public download or clone URL is claimed here.
+The fixed delivery targets are the [v0.1.2 wheel](https://github.com/thisisntjon/claude-hook-bench/releases/download/v0.1.2/claude_hook_bench-0.1.2-py3-none-any.whl) and accompanying [wheel-requirements.txt](https://github.com/thisisntjon/claude-hook-bench/releases/download/v0.1.2/wheel-requirements.txt). These links depend on the publisher completing delivery and verifying HTTP responses and hashes; their presence is not a live-availability claim. Once delivered, place the exact wheel in a local `wheelhouse` folder and the requirements file beside that folder. The requirements file is a separate asset, not part of the wheel. Check the [expected hashes](RELEASE.md#immutable-assets) before installation.
 
 ```bash
 python -m venv clean-venv
