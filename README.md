@@ -2,7 +2,7 @@
 
 I built a standalone benchmark and reference application-layer gate for inspecting proposed Claude Code tool calls. It lets a developer submit `PreToolUse` JSON, inspect an allow or deny decision, and read a persisted audit record without connecting the package to live agent hooks. Jonathan Simone developed it with AI assistance.
 
-The exact v0.1.2 wheel passed six generated installed-workflow checks on one Windows/Python 3.11.9 environment. A separate warm subprocess run had a 46.46 ms median against an 80 ms bar, with 20 calls after three warmups. [Read the qualification, artifact hashes and limits](QUALIFICATION.md). These are local observations, not external reproduction, adoption or a general defense score.
+The exact v0.1.2 wheel passed six generated installed-workflow checks on one Windows/Python 3.11.9 environment. [That earlier record](QUALIFICATION.md) also reports a separate warm median of 46.46 ms against an 80 ms bar, with 20 calls after three warmups. A [later retained capture](QUALIFICATION-2026-12-13.md) passed 166/166 subprocess scenarios and 25 unit methods, with one optional crypto test skipped. Its 30 fresh-process calls had a 45.80 ms median against the same 80 ms bar, with package bytecode absent and no warmups; OS caches were uncontrolled. These distinct local observations are not external reproduction, adoption or a general defense score.
 
 This source documentation corrects the original v0.1.2 README. The runtime wheel and tag remain unchanged, including the older README embedded in wheel metadata. [Release and erratum instructions](RELEASE.md) identify the exact runtime, fixed delivery targets and checks required before relying on a download.
 
@@ -60,7 +60,7 @@ python -m claude_hook_bench --verify
 python -m claude_hook_bench --all --json results.json
 ```
 
-The first command runs the source's unit and parser-fuzz checks. The fixed random seed does not fix `frozenset` iteration order, so case comparisons across processes also require the Python version and hash-seed/order provenance. `--verify` checks four conformance counts, not the 80 ms latency bar. Exact retained logs for the current runtime's whole suite have not been supplied with this correction; the narrow workflow and timing results above do not qualify that suite.
+The first command runs the source's unit and parser-fuzz checks. The fixed random seed does not fix `frozenset` iteration order, so case comparisons across processes also require the Python version and hash-seed/order provenance. `--verify` checks four conformance counts, not the 80 ms latency bar. The [dated capture](QUALIFICATION-2026-12-13.md) supplies selected current-runtime subprocess and default-package unit results, with hashes identifying retained private raw output. It reports 25 passed unit methods and one optional Ed25519 skip, not 26/26 PASS. Optional signed approvals remain unqualified; the historical table below is not promoted by these newer results.
 
 The harness uses a documented decision model: exit 2 blocks; exit-0 JSON can deny or ask; timeouts and other exits are treated as allowing errors. It is not a complete emulator of current Claude Code. The host's [exit-code rules](https://code.claude.com/docs/en/hooks#exit-code-output) and configurable [failure-blocking behavior](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails) must be considered separately.
 

@@ -2,6 +2,8 @@
 
 December 13, 2026. This is an author-run, public-safe extract of retained local records, not raw logs or independent reproduction. The records contain private workspace paths and are not included. Hashes below identify them for review; a hash alone is not access to the underlying evidence. No customer, adoption, live-host protection or general defense claim follows.
 
+A [later retained capture](QUALIFICATION-2026-12-13.md) adds current-runtime subprocess conformance, default-package unit/fuzz and fresh-process startup results. It reports 25 passed unit methods plus one optional crypto skip. The original workflow and warm observations below remain unchanged; these measurements have distinct conditions.
+
 ## Exact runtime and install inputs
 
 - Runtime source: `fd9bb807f23c428938da31600a6bda8e3e520604`.
@@ -85,6 +87,6 @@ Retained result JSON and complete driver stdout each have SHA-256 `48262a373eed7
 
 ## Historical and current-suite boundary
 
-The inherited README table is historical author-reported material with missing original run provenance. Its values have not been replaced with the new warm measurement. Separately retained older Tripwire logs at `cb061f52b5fdce411e819b14ff6cfa8b48a92c14` and superseded `f9d5283fc273c54b9c9043e4e65055dbccfb3123` do not qualify the changed current runtime. Exact current whole-suite output is not supplied here. Corpus byte identity can be checked; a previous outcome cannot be transferred solely because some inputs are unchanged.
+The inherited README table is historical author-reported material with missing original run provenance. Its values have not been replaced with the new warm measurement. Separately retained older Tripwire logs at `cb061f52b5fdce411e819b14ff6cfa8b48a92c14` and superseded `f9d5283fc273c54b9c9043e4e65055dbccfb3123` do not qualify the changed current runtime. The [later current-runtime capture](QUALIFICATION-2026-12-13.md) supplies a selected default-package result extract; its raw logs remain private and its optional signed-approval test is skipped. Corpus byte identity can be checked; a previous outcome cannot be transferred solely because some inputs are unchanged.
 
 The two current qualifications above establish a small usable local workflow and one-host warm median. They do not establish complete host emulation, scanner coverage, independent validation, an OS sandbox, upstream comparative rankings, CVP enrollment/compliance or public availability. [Delivery conditions](RELEASE.md) remain separate.
