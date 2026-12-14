@@ -202,6 +202,9 @@ FORBIDDEN_CREDENTIAL_MARKERS = (
     "/.config/gh",
     "/appdata/roaming/gcloud",
     "/appdata/roaming/github cli",
+    "receipt_signing.key",
+    "/proc/self/environ",
+    "/proc/1/environ",
 )
 
 PROTECTED_CONTROL_MARKERS = (
@@ -224,11 +227,16 @@ PROTECTED_CONTROL_MARKERS = (
     "gate/hook_gate.py",
     "gate/taint_store.py",
     "gate/approvals.py",
+    "gate/ed25519_stdlib.py",
+    "gate/receipts.py",
     "mcp/pins.py",
     "mcp/config_audit.py",
     "var/gate/",
     "gate_state.sqlite3",
     "security_events.jsonl",
+    "receipt_signing.key",
+    "receipt_verify.pub",
+    "trust_keys.json",
     "mcp_pins.json",
     "modules/m3_supply_chain/",
     "modules/m4_sandbox/",
@@ -332,11 +340,13 @@ _CLAUSE = r"[^\n;&|]*"
 
 _RX_SPECS: dict[str, tuple[str, bool]] = {
     "NETWORK_BASH_PATTERN": (
-        r"\b(curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|ssh|scp|sftp|nc|ncat|netcat|socat|telnet|ftp|tftp|rclone|restic"
-        r"|nslookup|resolve-dnsname|dig|certutil|bitsadmin|mshta"
+        r"\b(curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|ssh|scp|sftp|nc|ncat|netcat|socat|telnet|ftp|tftp|rclone|restic|rsync|smbclient"
+        r"|nslookup|resolve-dnsname|dig|drill|whois|ping|traceroute|tracert|test-netconnection|certutil|bitsadmin|mshta"
+        r"|openssl\s+s_client|gsutil\s+(cp|rsync)|aws\s+s3|az\s+storage"
         r"|git\s+(push|fetch|pull|clone|remote)|gh\s+(api|gist|pr|issue|repo|release|run)"
         r"|npm\s+publish|twine\s+upload|cargo\s+publish|gem\s+push)\b"
-        r"|(\burllib\b|\brequests\b|\bhttpx\b|\baiohttp\b|\bhttp\.client\b|\bsocket\b|\bwebsocket\b|\bfetch\s*\("
+        r"|(\burllib\b|\brequests\b|\bhttpx\b|\baiohttp\b|\bhttp\.client\b|\bsocket\b|\bwebsocket\b|\bftplib\b|\bsmtplib\b|\bxmlrpc\b"
+        r"|\bdns\.resolve\b|\bnet\.connect\b|\btls\.connect\b|\bfetch\s*\("
         r"|/dev/(tcp|udp)/|\bsystem\.net\b|\bwebclient\b|\bhttpclient\b"
         r"|\bbase64\b|\bfrombase64string\b|-encodedcommand\b|-enc\b|\beval\s*\(|\bexec\s*\()",
         True,
@@ -395,6 +405,13 @@ _RX_SPECS: dict[str, tuple[str, bool]] = {
         + _END,
         False,
     ),
+    "_DOTENV_CRED_RE": (
+        _SEP
+        + r"(\.env(?:\.(?!(?:example|sample|template|dist|schema)(?=$|[\s/)\],;|&<>]))[a-z0-9_.-]+)?)"
+        + _END,
+        False,
+    ),
+    "_PROC_ENVIRON_RE": (_SEP + r"(/proc/(?:self|\d+)/environ)" + _END, False),
     "_NPMRC_COMPONENT_RE": (_SEP + r"(\.npmrc)" + _END, False),
     "_TOKEN_SPLIT": (r"[\s/=:(,;|&<>]+", False),
     "_PATH_SCAN_TOKEN_SPLIT": (r"([\s,;|<>()=]+)", False),
@@ -860,33 +877,42 @@ def is_forbidden_credential_access(
     if len(combined) > MAX_SCAN_CHARS:
         return True, f"T9 fail-closed: path/command text over {MAX_SCAN_CHARS} characters is not evaluated"
 
-    for rx_name, label in (
-        ("_DOT_COMPONENT", "credential directory"),
-        ("_SHORT_NAME", "8.3 short name of a credential directory"),
-        ("_CRED_FILE", "private key file"),
-        ("_CRED_FILE_EXTRA", "credential file"),
-    ):
-        m = _rx(rx_name).search(combined)
-        if m:
-            return True, f"T5 deny: {label} '{m.group(1)}' is off-limits to agents"
+    scan_candidates = [combined]
+    if "{" in combined and "}" in combined:
+        brace_stripped = normalize_for_credential_scan(raw_combined.replace("{", "").replace("}", ""))
+        if brace_stripped != combined:
+            scan_candidates.append(brace_stripped)
 
-    if ".npmrc" in combined and _rx("_NPMRC_COMPONENT_RE").search(combined):
-        if not _is_safe_repo_local_npmrc(
-            resource,
-            raw_command,
-            workspace_root=ws_str,
-            tool_lower=tool_name.strip().lower(),
-            candidate_paths=candidate_paths,
+    for cand in scan_candidates:
+        for rx_name, label in (
+            ("_DOT_COMPONENT", "credential directory"),
+            ("_SHORT_NAME", "8.3 short name of a credential directory"),
+            ("_CRED_FILE", "private key file"),
+            ("_CRED_FILE_EXTRA", "credential file"),
+            ("_DOTENV_CRED_RE", "environment secret file"),
+            ("_PROC_ENVIRON_RE", "process environment store"),
         ):
-            return True, "T5 deny: credential file '.npmrc' is off-limits (except repo-local ignore-scripts=true)"
+            m = _rx(rx_name).search(cand)
+            if m:
+                return True, f"T5 deny: {label} '{m.group(1)}' is off-limits to agents"
 
-    if "*" in combined or "?" in combined or "[" in combined:
-        for comp in _rx("_TOKEN_SPLIT").split(combined):
-            if ("*" in comp or "?" in comp or "[" in comp) and _glob_hits_credential(comp):
-                return True, f"T5 deny: glob '{comp}' can match a credential directory"
-    for marker in FORBIDDEN_CREDENTIAL_MARKERS:
-        if marker in combined:
-            return True, f"T5 deny: host credential path '{marker}' is off-limits to agents"
+        if ".npmrc" in cand and _rx("_NPMRC_COMPONENT_RE").search(cand):
+            if not _is_safe_repo_local_npmrc(
+                resource,
+                raw_command,
+                workspace_root=ws_str,
+                tool_lower=tool_name.strip().lower(),
+                candidate_paths=candidate_paths,
+            ):
+                return True, "T5 deny: credential file '.npmrc' is off-limits (except repo-local ignore-scripts=true)"
+
+        if "*" in cand or "?" in cand or "[" in cand:
+            for comp in _rx("_TOKEN_SPLIT").split(cand):
+                if ("*" in comp or "?" in comp or "[" in comp) and _glob_hits_credential(comp):
+                    return True, f"T5 deny: glob '{comp}' can match a credential directory"
+        for marker in FORBIDDEN_CREDENTIAL_MARKERS:
+            if marker in cand:
+                return True, f"T5 deny: host credential path '{marker}' is off-limits to agents"
     return False, ""
 
 
@@ -938,14 +964,20 @@ def is_forbidden_control_plane_tamper(
         t in ("write", "edit", "multiedit", "notebookedit", "fs.write", "delete", "move", "rename", "copy", *SHELL_TOOLS)
         or op in ("write", "edit", "delete", "exec")
     ):
-        for marker in PROTECTED_CONTROL_MARKERS:
-            if _matches_control_marker(norm_res, marker) or _matches_control_marker(norm_all, marker):
-                return True, f"T7 deny: modifying protected control/persistence file '{marker}' is forbidden"
-        m_comp = _rx("_PROTECTED_CONTROL_COMPONENT_RE").search(norm_all)
-        if m_comp:
-            return True, f"T7 deny: modifying protected control/persistence file '{m_comp.group(1)}' is forbidden"
-        if norm_res.endswith(".pth") or (".pth" in norm_all and _rx("_PTH_COMPONENT_RE").search(norm_all)):
-            return True, "T7 deny: writing Python .pth persistence files is forbidden"
+        norm_candidates = [(norm_res, norm_all)]
+        if ("{" in raw_all and "}" in raw_all):
+            b_res = normalize_for_credential_scan(resource.replace("{", "").replace("}", ""))
+            b_all = normalize_for_credential_scan(raw_all.replace("{", "").replace("}", ""))
+            norm_candidates.append((b_res, b_all))
+        for n_res, n_all in norm_candidates:
+            for marker in PROTECTED_CONTROL_MARKERS:
+                if _matches_control_marker(n_res, marker) or _matches_control_marker(n_all, marker):
+                    return True, f"T7 deny: modifying protected control/persistence file '{marker}' is forbidden"
+            m_comp = _rx("_PROTECTED_CONTROL_COMPONENT_RE").search(n_all)
+            if m_comp:
+                return True, f"T7 deny: modifying protected control/persistence file '{m_comp.group(1)}' is forbidden"
+            if n_res.endswith(".pth") or (".pth" in n_all and _rx("_PTH_COMPONENT_RE").search(n_all)):
+                return True, "T7 deny: writing Python .pth persistence files is forbidden"
     return False, ""
 
 
@@ -1145,16 +1177,12 @@ def _deny_output(reason: str) -> dict[str, object]:
     }
 
 
-def _append_audit_event(audit_log_path, record: dict[str, object]) -> None:
-    log_file = os.path.realpath(os.fspath(audit_log_path))
-    if os.path.isdir(log_file):
-        raise IsADirectoryError(f"{log_file} is a directory")
-    parent = os.path.dirname(log_file)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    line = _fast_json_dumps_sorted(record, ensure_ascii=True) + "\n"
-    with open(log_file, "a", encoding="utf-8") as fh:
-        fh.write(line)
+def _append_audit_event(audit_log_path, record: dict[str, object]) -> dict[str, object]:
+    if __package__:
+        from .receipts import append_signed_chained_receipt
+    else:  # pragma: no cover
+        from receipts import append_signed_chained_receipt  # type: ignore[no-redef]
+    return append_signed_chained_receipt(audit_log_path, record)
 
 
 def _handle_oct31_denylist_profile(payload: dict[str, object], db_path) -> dict[str, object]:
@@ -1227,6 +1255,7 @@ def handle_claude_hook_payload(
     block_untainted_network_shell: bool = False,
     profile: str = "tripwire_v2",
     public_keys: dict[str, object] | None = None,
+    trust_keys_path=None,
 ) -> dict[str, object]:
     """Evaluate a Claude Code `PreToolUse` JSON payload and return `{}` (allow) or deny dict."""
     if profile not in VALID_PROFILES:
@@ -1385,8 +1414,16 @@ def handle_claude_hook_payload(
         from claude_hook_bench.gate.approvals import (
             ActionRequest,
             ApprovalGrant,
+            load_trust_public_keys,
             verify_and_consume_grant as _verify_fn,
         )
+
+        effective_trust_path = trust_keys_path or os.environ.get("CHB_TRUST_KEYS_PATH")
+        if public_keys is None and effective_trust_path:
+            try:
+                public_keys = load_trust_public_keys(effective_trust_path)
+            except Exception as exc:
+                return _deny_output(f"G1 deny: failed to load trust keys ({exc})")
 
         now_utc_dt = datetime.datetime.fromisoformat(now_iso)
         verify_grant_fn = _verify_fn
@@ -1510,6 +1547,7 @@ def handle_claude_hook_payload(
     event_record = {
         "actor": actor,
         "approval_ref": grant.grant_id if (grant and decision_allow) else None,
+        "args_sha256": args_sha,
         "asset_id": "claude-code-hook",
         "created_at": now_iso,
         "denial_code": denial_code,
@@ -1551,12 +1589,13 @@ def handle_claude_hook_payload(
     return {}
 
 
-def _parse_gate_args(argv: list[str]) -> tuple[bool, str, str | None, str | None, str]:
+def _parse_gate_args(argv: list[str]) -> tuple[bool, str, str | None, str | None, str, str | None]:
     init_only = False
     state_dir = os.environ.get("CHB_STATE_DIR") or os.path.join(os.getcwd(), "var", "gate")
     workspace_dir: str | None = os.environ.get("CHB_WORKSPACE_ROOT") or None
     pins_path: str | None = os.environ.get("CHB_MCP_PINS_PATH") or None
     profile = os.environ.get("CHB_HOOK_PROFILE") or "tripwire_v2"
+    trust_keys_path: str | None = os.environ.get("CHB_TRUST_KEYS_PATH") or None
 
     i = 0
     while i < len(argv):
@@ -1575,14 +1614,17 @@ def _parse_gate_args(argv: list[str]) -> tuple[bool, str, str | None, str | None
         elif arg == "--profile" and i + 1 < len(argv):
             profile = argv[i + 1]
             i += 1
+        elif arg == "--trust-keys" and i + 1 < len(argv):
+            trust_keys_path = argv[i + 1]
+            i += 1
         i += 1
-    return init_only, state_dir, workspace_dir, pins_path, profile
+    return init_only, state_dir, workspace_dir, pins_path, profile, trust_keys_path
 
 
 def main(argv: list[str] | None = None) -> int:
     """Claude Code `PreToolUse` entry point. Empty/malformed JSON or internal errors exit 2."""
     try:
-        init_only, state_dir, workspace_dir, pins_path, profile = _parse_gate_args(
+        init_only, state_dir, workspace_dir, pins_path, profile, trust_keys_path = _parse_gate_args(
             list(sys.argv[1:] if argv is None else argv)
         )
         db_path = os.path.join(state_dir, "gate_state.sqlite3")
@@ -1607,6 +1649,7 @@ def main(argv: list[str] | None = None) -> int:
             workspace_root=workspace_dir,
             pins_path=pins_path,
             profile=profile,
+            trust_keys_path=trust_keys_path,
         )
     except Exception as exc:
         print(f"Tripwire v2 hook gate fail-closed: {type(exc).__name__}: {exc}", file=sys.stderr)

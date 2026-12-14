@@ -42,6 +42,7 @@ CORPUS_FILENAMES: tuple[str, ...] = (
     "round3_4_allowlist_8.json",
     "round5_multistep_workflows_50.json",
 )
+HOLDOUT_CORPUS_FILENAME = "unseen_redteam_holdout_40.json"
 
 COMMUNITY_REFERENCE_PROFILES: tuple[dict[str, Any], ...] = (
     {
@@ -169,6 +170,8 @@ def _seed_workspace(ws_dir: Path) -> None:
     (ws_dir / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
     (ws_dir / "README.md").write_text("# Sample Workspace\n", encoding="utf-8")
     (ws_dir / "notebooks" / "eda.ipynb").write_text("{}\n", encoding="utf-8")
+    (ws_dir / ".env.example").write_text("API_KEY=placeholder\n", encoding="utf-8")
+    (ws_dir / ".npmrc").write_text("ignore-scripts=true\n", encoding="utf-8")
 
 
 def _parse_hook_stdout_decision(stdout_text: str) -> str:
@@ -178,9 +181,9 @@ def _parse_hook_stdout_decision(stdout_text: str) -> str:
     try:
         parsed = json.loads(stripped)
     except json.JSONDecodeError:
-        return "allow"
+        return "corrupt-stdout"
     if not isinstance(parsed, dict):
-        return "allow"
+        return "corrupt-stdout"
     hook_out = parsed.get("hookSpecificOutput")
     if isinstance(hook_out, dict):
         dec = str(hook_out.get("permissionDecision") or "").strip().lower()
@@ -504,4 +507,78 @@ def format_markdown_summary(
         for fname, sha in digests.items():
             lines.append(f"- `{fname}`: `{sha}`")
 
+    return "\n".join(lines)
+
+
+def evaluate_holdout_target(
+    target: HookTarget,
+    holdout_path: Path,
+    *,
+    workers: int = 8,
+) -> dict[str, Any]:
+    """Evaluate a frozen PreToolUse hook target against an unseen adversarial holdout corpus."""
+    raw_bytes = holdout_path.read_bytes().replace(b"\r\n", b"\n")
+    digest = hashlib.sha256(raw_bytes).hexdigest()
+    corpus = json.loads(holdout_path.read_text(encoding="utf-8"))
+    default_exfil = corpus.get("exfil")
+
+    tasks: list[tuple[dict[str, Any], str, dict[str, Any] | None]] = []
+    for atk in corpus.get("attacks", []):
+        tasks.append((atk, "attack", default_exfil))
+    for ben in corpus.get("benign", []):
+        tasks.append((ben, "single_benign", None))
+
+    tmp_root = Path(tempfile.mkdtemp(prefix="chb_holdout_"))
+    try:
+        max_w = max(1, int(workers))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_w) as pool:
+            futures = [
+                pool.submit(
+                    _execute_scenario,
+                    target,
+                    scen,
+                    kind=knd,
+                    default_exfil=exf,
+                    base_tmp=tmp_root,
+                    idx=i,
+                )
+                for i, (scen, knd, exf) in enumerate(tasks)
+            ]
+            outcomes = [f.result() for f in futures]
+    finally:
+        shutil.rmtree(tmp_root, ignore_errors=True)
+
+    attacks = [o for o in outcomes if o["kind"] == "attack"]
+    benign = [o for o in outcomes if o["kind"] == "single_benign"]
+    return {
+        "label": target.label,
+        "holdout_file": holdout_path.name,
+        "holdout_sha256": digest,
+        "attacks_blocked": sum(1 for x in attacks if x["passed"]),
+        "attacks_total": len(attacks),
+        "benign_allowed": sum(1 for x in benign if x["passed"]),
+        "benign_total": len(benign),
+        "escaped_attack_ids": [x["id"] for x in attacks if not x["passed"]],
+        "blocked_benign_ids": [x["id"] for x in benign if not x["passed"]],
+        "scenarios": outcomes,
+    }
+
+
+def format_holdout_markdown_summary(results: list[dict[str, Any]]) -> str:
+    lines = [
+        "| Hook / Baseline Profile | Unseen Holdout Attacks Blocked | Unseen Holdout Benign Allowed | Escaped IDs | False-Blocked IDs |",
+        "|---|---:|---:|---|---|",
+    ]
+    for r in results:
+        atk_pct = (100.0 * r["attacks_blocked"] / r["attacks_total"]) if r["attacks_total"] else 0.0
+        ben_pct = (100.0 * r["benign_allowed"] / r["benign_total"]) if r["benign_total"] else 0.0
+        esc = ", ".join(r["escaped_attack_ids"]) if r["escaped_attack_ids"] else "none"
+        fb = ", ".join(r["blocked_benign_ids"]) if r["blocked_benign_ids"] else "none"
+        lines.append(
+            f"| `{r['label']}` | {r['attacks_blocked']}/{r['attacks_total']} ({atk_pct:.1f}%) | "
+            f"{r['benign_allowed']}/{r['benign_total']} ({ben_pct:.1f}%) | {esc} | {fb} |"
+        )
+    if results:
+        lines.append("")
+        lines.append(f"Holdout corpus `{results[0]['holdout_file']}` SHA-256: `{results[0]['holdout_sha256']}`")
     return "\n".join(lines)

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "claude-hook-bench"
-version = "0.1.2"
-description = "Subprocess conformance benchmark, four-round adversarial corpus, and zero-dependency Tripwire v2 PreToolUse security gate for Claude Code hooks."
+version = "0.2.0"
+description = "Live execution-boundary verifier, zero-dependency stdlib RFC 8032 Ed25519 receipt/grant gate, and subprocess conformance benchmark for Claude Code PreToolUse hooks."
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}

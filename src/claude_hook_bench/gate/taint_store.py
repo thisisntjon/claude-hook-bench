@@ -184,9 +184,15 @@ def init_taint_store(db_path) -> str:
         )
         conn.commit()
         row = conn.execute("SELECT initialized_at FROM taint_store_meta WHERE id = 1").fetchone()
-        return str(row[0])
+        initialized_ts = str(row[0])
     finally:
         conn.close()
+    if __package__:
+        from .receipts import ensure_receipt_keypair
+    else:  # pragma: no cover
+        from receipts import ensure_receipt_keypair  # type: ignore[no-redef]
+    ensure_receipt_keypair(os.path.dirname(db_file) or ".")
+    return initialized_ts
 
 
 def is_taint_store_initialized(db_path) -> bool:

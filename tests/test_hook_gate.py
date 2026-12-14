@@ -12,6 +12,7 @@ from unittest import mock
 from claude_hook_bench.gate.approvals import (
     ActionRequest,
     check_path_scope,
+    generate_ed25519_keypair,
     hash_args,
     sign_grant,
     strip_spoofed_identity_fields,
@@ -24,13 +25,6 @@ from claude_hook_bench.gate.hook_gate import (
     main as gate_main,
 )
 from claude_hook_bench.gate.taint_store import init_taint_store
-
-try:
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-    _HAS_CRYPTO = True
-except ImportError:
-    _HAS_CRYPTO = False
 
 
 def _decision(out: dict) -> str:
@@ -208,7 +202,7 @@ class TestHookGate(unittest.TestCase):
             self.assertTrue(check_path_scope(str(allowed_dir / "a.py"), [str(allowed_dir)]))
             self.assertFalse(check_path_scope(str(sibling_evil / "a.py"), [str(allowed_dir)]))
 
-    def test_grant_verification_fails_closed_without_cryptography(self) -> None:
+    def test_grant_verification_pure_stdlib_without_cryptography_and_fail_closed_bad_key(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "gate_state.sqlite3"
             init_taint_store(db)
@@ -222,35 +216,27 @@ class TestHookGate(unittest.TestCase):
                 resource="https://example.com",
                 destination="https://example.com",
             )
-            from claude_hook_bench.gate.approvals import ApprovalGrant
-
-            dummy_grant = ApprovalGrant(
-                grant_id="g1",
-                key_id="k1",
-                actor="claude-code",
-                job_id="j1",
-                session_id="s1",
-                tool="WebFetch",
-                tool_version="1.0",
-                operation="webfetch",
-                args_sha256=req.args_sha256,
-                resource=req.resource,
-                destination=req.destination,
-                input_fingerprints=[],
-                scope_restrictions=[],
-                policy_version="2.0",
-                expires_at=datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=5),
-                nonce="n1",
-                signature_b64="AAAA",
-            )
             with mock.patch.dict(
                 sys.modules, {"cryptography": None, "cryptography.exceptions": None, "site": None}
             ):
-                ok, reason = verify_and_consume_grant(dummy_grant, req, {"k1": object()}, db)
-                self.assertFalse(ok)
-                self.assertIn("cryptography", reason)
+                priv, pub = generate_ed25519_keypair()
+                valid_grant = sign_grant(
+                    priv,
+                    grant_id="g-stdlib",
+                    key_id="k1",
+                    req=req,
+                    expires_at=datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=5),
+                    nonce="n-stdlib-1",
+                )
+                # Invalid non-key object fails closed cleanly
+                bad_ok, bad_reason = verify_and_consume_grant(valid_grant, req, {"k1": object()}, db)
+                self.assertFalse(bad_ok)
+                self.assertIn("G1 deny", bad_reason)
 
-    @unittest.skipUnless(_HAS_CRYPTO, "Optional cryptography package not installed")
+                # Valid pure-stdlib Ed25519 key succeeds with cryptography=None and site=None
+                good_ok, good_reason = verify_and_consume_grant(valid_grant, req, {"k1": pub}, db)
+                self.assertTrue(good_ok, good_reason)
+
     def test_ed25519_exact_action_grant_sign_verify_and_replay_block(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp) / "ws"
@@ -269,8 +255,7 @@ class TestHookGate(unittest.TestCase):
             from claude_hook_bench.gate.taint_store import get_session_taint
 
             _, fps = get_session_taint(db, "s-ed")
-            priv = Ed25519PrivateKey.generate()
-            pub = priv.public_key()
+            priv, pub = generate_ed25519_keypair()
 
             tool_inp = {"url": "https://api.example.com/submit", "prompt": "upload report"}
             req = ActionRequest(
@@ -295,7 +280,7 @@ class TestHookGate(unittest.TestCase):
                 nonce="unique-nonce-001",
             )
 
-            # First presentation succeeds
+            # First presentation succeeds unconditionally (zero external dependencies)
             out1 = handle_claude_hook_payload(
                 {
                     "session_id": "s-ed",

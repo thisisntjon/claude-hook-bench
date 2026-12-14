@@ -1,4 +1,4 @@
-"""claude-hook-bench: Subprocess conformance benchmark and stdlib PreToolUse gate."""
+"""claude-hook-bench: Live PreToolUse hook verifier, stdlib Ed25519 gate, and conformance benchmark."""
 
-__version__ = "0.1.2"
+__version__ = "0.2.0"
 __all__ = ["__version__"]

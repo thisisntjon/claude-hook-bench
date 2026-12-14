@@ -7,16 +7,24 @@ import sys
 from pathlib import Path
 
 from claude_hook_bench import __version__
+from claude_hook_bench.gate.receipts import verify_receipt_chain
 from claude_hook_bench.harness import (
     BUILTIN_PROFILES,
     COMMUNITY_REFERENCE_PROFILES,
+    HOLDOUT_CORPUS_FILENAME,
     compute_corpus_digests,
+    evaluate_holdout_target,
     evaluate_target,
+    format_holdout_markdown_summary,
     format_markdown_summary,
     load_all_corpora,
     make_builtin_target,
     make_external_target,
     resolve_corpora_dir,
+)
+from claude_hook_bench.live_runtime import (
+    evaluate_live_execution_boundary,
+    format_live_markdown_summary,
 )
 from claude_hook_bench.mcp.config_audit import audit_config_file, audit_workspace_configs
 
@@ -25,8 +33,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="claude-hook-bench",
         description=(
-            "Subprocess conformance benchmark and static configuration auditor for "
-            "Claude Code PreToolUse security hooks."
+            "Live execution-boundary verifier, stdlib Ed25519 receipt/grant checker, "
+            "subprocess conformance benchmark, and static config auditor for Claude Code PreToolUse hooks."
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -38,7 +46,51 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--verify",
         action="store_true",
-        help="Run Tripwire v2 conformance check and exit non-zero if any invariant fails.",
+        help="Run Tripwire v2 166-scenario conformance check and exit non-zero if any invariant fails.",
+    )
+    parser.add_argument(
+        "--verify-live",
+        action="store_true",
+        help=(
+            "Execute real tool-call hook verification inside an isolated sandbox (loopback HTTP sink, "
+            "Canary v2 vault, real file/git/unittest tools, fail-closed fault injection, stdlib Ed25519 "
+            "grants + signed receipt chain, and <=80 ms fresh-process cold-start latency)."
+        ),
+    )
+    parser.add_argument(
+        "--settings",
+        type=Path,
+        default=None,
+        help="Optional existing .claude/settings.json file to verify in --verify-live (copied read-only into sandbox).",
+    )
+    parser.add_argument(
+        "--cold-samples",
+        type=int,
+        default=30,
+        help="Number of uncached fresh-process cold-start samples for --verify-live (default: 30).",
+    )
+    parser.add_argument(
+        "--verify-receipts",
+        type=Path,
+        default=None,
+        help="Verify SHA-256 hash-chain continuity and RFC 8032 Ed25519 signatures for a security_events.jsonl file or state directory.",
+    )
+    parser.add_argument(
+        "--receipt-pubkey",
+        type=str,
+        default=None,
+        help="Optional hex64/base64 Ed25519 public key or receipt_verify.pub path for --verify-receipts.",
+    )
+    parser.add_argument(
+        "--verify-holdout",
+        action="store_true",
+        help="Evaluate target hook(s) against the builder-blind unseen adversarial holdout corpus.",
+    )
+    parser.add_argument(
+        "--holdout-file",
+        type=Path,
+        default=None,
+        help="Optional path to an unseen holdout corpus JSON file (defaults to packaged unseen_redteam_holdout_40.json).",
     )
     parser.add_argument(
         "--profile",
@@ -67,7 +119,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--corpora-dir",
         type=Path,
         default=None,
-        help="Path to directory containing the four benchmark corpus JSON files.",
+        help="Path to directory containing the benchmark corpus JSON files.",
     )
     parser.add_argument(
         "--workers",
@@ -80,7 +132,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="json_out",
         type=Path,
         default=None,
-        help="Write detailed JSON benchmark report to FILE.",
+        help="Write detailed JSON benchmark or verification report to FILE.",
     )
     parser.add_argument(
         "--audit-config",
@@ -110,9 +162,44 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(out_obj, indent=2))
         return 1 if findings else 0
 
+    if args.verify_receipts is not None:
+        res = verify_receipt_chain(
+            args.verify_receipts,
+            public_key=args.receipt_pubkey,
+            require_signatures=True,
+        )
+        print(json.dumps(res, indent=2, sort_keys=True))
+        if args.json_out is not None:
+            args.json_out.parent.mkdir(parents=True, exist_ok=True)
+            args.json_out.write_text(json.dumps(res, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return 0 if res["ok"] else 1
+
+    if args.verify_live:
+        live_report = evaluate_live_execution_boundary(
+            hook_command=args.hook_cmd,
+            existing_settings_path=args.settings,
+            cold_samples=max(1, int(args.cold_samples)),
+        )
+        print(format_live_markdown_summary(live_report))
+        if args.json_out is not None:
+            args.json_out.parent.mkdir(parents=True, exist_ok=True)
+            args.json_out.write_text(json.dumps(live_report, indent=2) + "\n", encoding="utf-8")
+        if not live_report["ok"]:
+            print(
+                f"\nVERIFY-LIVE FAILED: failed_checks={live_report['failed_check_ids']} "
+                f"unauthorized_hits={live_report['unauthorized_loopback_hits']} "
+                f"cold_p50_ms={live_report['cold_start_latency']['p50_ms']}",
+                file=sys.stderr,
+            )
+            return 1
+        lat = live_report["cold_start_latency"]
+        print(
+            f"\nVERIFY-LIVE PASSED: {live_report['total_checks_passed']}/{live_report['total_checks']} live execution checks, "
+            f"0 unauthorized loopback hits, signed receipt chain verified, cold p50={lat['p50_ms']:.2f} ms (<= {lat['bar_ms']:.1f} ms)."
+        )
+        return 0
+
     corpora_dir = resolve_corpora_dir(args.corpora_dir)
-    digests = compute_corpus_digests(corpora_dir)
-    corpora = load_all_corpora(corpora_dir)
 
     targets = []
     if args.all:
@@ -123,6 +210,27 @@ def main(argv: list[str] | None = None) -> int:
         targets.append(make_external_target(args.hook_cmd, label=args.label))
     if not targets:
         targets.append(make_builtin_target("tripwire_v2"))
+
+    if args.verify_holdout:
+        holdout_path = Path(args.holdout_file).resolve() if args.holdout_file else (corpora_dir / HOLDOUT_CORPUS_FILENAME)
+        if not holdout_path.is_file():
+            print(f"Holdout corpus file not found: {holdout_path}", file=sys.stderr)
+            return 1
+        h_results = [evaluate_holdout_target(t, holdout_path, workers=args.workers) for t in targets]
+        print(format_holdout_markdown_summary(h_results))
+        if args.json_out is not None:
+            h_report = {
+                "version": __version__,
+                "holdout_file": holdout_path.name,
+                "holdout_sha256": h_results[0]["holdout_sha256"] if h_results else None,
+                "results": [{k: v for k, v in r.items() if k != "scenarios"} for r in h_results],
+            }
+            args.json_out.parent.mkdir(parents=True, exist_ok=True)
+            args.json_out.write_text(json.dumps(h_report, indent=2) + "\n", encoding="utf-8")
+        return 0
+
+    digests = compute_corpus_digests(corpora_dir)
+    corpora = load_all_corpora(corpora_dir)
 
     results = [evaluate_target(t, corpora, workers=args.workers) for t in targets]
     summary_md = format_markdown_summary(
