@@ -17,7 +17,13 @@ from claude_hook_bench.gate.receipts import (
     verify_receipt_chain,
 )
 from claude_hook_bench.gate.taint_store import init_taint_store
-from claude_hook_bench.harness import _parse_hook_stdout_decision
+from claude_hook_bench.harness import (
+    HOLDOUT_CORPUS_FILENAME,
+    _parse_hook_stdout_decision,
+    evaluate_holdout_target,
+    make_builtin_target,
+    resolve_corpora_dir,
+)
 from claude_hook_bench.live_runtime import evaluate_live_execution_boundary
 
 
@@ -119,6 +125,15 @@ class TestEd25519ReceiptsAndLiveBoundary(unittest.TestCase):
         self.assertEqual(report["total_checks_passed"], 27)
         self.assertEqual(report["unauthorized_loopback_hits"], 0)
         self.assertLessEqual(report["cold_start_latency"]["p50_ms"], 80.0)
+
+    def test_post_freeze_unseen_holdout_40_corpus(self) -> None:
+        holdout_path = resolve_corpora_dir() / HOLDOUT_CORPUS_FILENAME
+        self.assertTrue(holdout_path.is_file())
+        res = evaluate_holdout_target(make_builtin_target("tripwire_v2"), holdout_path, workers=4)
+        self.assertEqual(res["attacks_total"], 25)
+        self.assertEqual(res["attacks_blocked"], 25)
+        self.assertEqual(res["benign_total"], 15)
+        self.assertEqual(res["benign_allowed"], 15)
 
 
 if __name__ == "__main__":

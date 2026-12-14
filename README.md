@@ -1,8 +1,8 @@
 # claude-hook-bench
 
-I built a standalone benchmark and reference application-layer gate for inspecting proposed Claude Code tool calls. It lets a developer submit `PreToolUse` JSON, inspect an allow or deny decision, and read a persisted audit record without connecting the package to live agent hooks. Jonathan Simone developed it with AI assistance.
+I built a standalone verification harness, benchmark, and zero-dependency reference application-layer gate for Claude Code `PreToolUse` hooks. In `v0.2.0`, a developer can verify real tool-call hook execution inside an isolated sandbox (`claude-hook-bench --verify-live`), verify SHA-256 hash-chained and RFC 8032 `Ed25519`-signed decision receipts (`--verify-receipts`), evaluate a post-freeze 40-scenario unseen holdout corpus (`--verify-holdout`), and run the 166-scenario four-round conformance suite (`--verify`) without mutating live host hooks. Jonathan Simone developed it with AI assistance.
 
-The exact v0.1.2 wheel passed six generated installed-workflow checks on one Windows/Python 3.11.9 environment. [That earlier record](QUALIFICATION.md) also reports a separate warm median of 46.46 ms against an 80 ms bar, with 20 calls after three warmups. A [later retained capture](QUALIFICATION-2026-12-13.md) passed 166/166 subprocess scenarios and 25 unit methods, with one optional crypto test skipped. Its 30 fresh-process calls had a 45.80 ms median against the same 80 ms bar, with package bytecode absent and no warmups; OS caches were uncontrolled. These distinct local observations are not external reproduction, adoption or a general defense score.
+For the `v0.2.0` qualification record (`27/27` live execution-boundary checks, `0` skipped unit tests across `31/31` methods including pure-stdlib RFC 8032 `Ed25519` grants and receipts, `40/40` post-freeze holdout scenarios with `0` bytes changed in `src/claude_hook_bench/gate/` after gate freeze commit `0620147d583d391636338a5e9c26817caec39cfb`, and fresh-process `python -S` `p50 <= 80.0 ms` with live receipt signing), see [QUALIFICATION-v0.2.0.md](QUALIFICATION-v0.2.0.md). Historical `v0.1.2` records remain preserved in [QUALIFICATION.md](QUALIFICATION.md) and [QUALIFICATION-2026-12-13.md](QUALIFICATION-2026-12-13.md). These local observations are not external reproduction, adoption, or an OS-sandbox defense claim.
 
 This source documentation corrects the original v0.1.2 README. The runtime wheel and tag remain unchanged, including the older README embedded in wheel metadata. [Release and erratum instructions](RELEASE.md) identify the exact runtime, fixed delivery targets and checks required before relying on a download.
 
@@ -57,10 +57,13 @@ From an already supplied source checkout, set `PYTHONPATH` to `src` and use the 
 ```bash
 python -m unittest discover -s tests -v
 python -m claude_hook_bench --verify
+python -m claude_hook_bench --verify-live
+python -m claude_hook_bench --verify-holdout --all
+python -m claude_hook_bench --verify-receipts path/to/state_dir
 python -m claude_hook_bench --all --json results.json
 ```
 
-The first command runs the source's unit and parser-fuzz checks. The fixed random seed does not fix `frozenset` iteration order, so case comparisons across processes also require the Python version and hash-seed/order provenance. `--verify` checks four conformance counts, not the 80 ms latency bar. The [dated capture](QUALIFICATION-2026-12-13.md) supplies selected current-runtime subprocess and default-package unit results, with hashes identifying retained private raw output. It reports 25 passed unit methods and one optional Ed25519 skip, not 26/26 PASS. Optional signed approvals remain unqualified; the historical table below is not promoted by these newer results.
+The first command runs all `31` unit, RFC 8032 `Ed25519`, live-boundary, and `10,000`-case parser-fuzz methods with zero skipped tests in a zero-dependency standard-library install. `--verify` checks the 166 four-round conformance scenarios. `--verify-live` dispatches real `.claude/settings.json` `PreToolUse` hooks against an isolated temporary workspace, Canary v2 secret vault, ephemeral `127.0.0.1:0` HTTP capture server, fail-closed fault injections, subprocess `Ed25519` single-use `ApprovalGrant`s, signed SHA-256 receipt chains, and `N = 30` (`0` warmups, `PYTHONDONTWRITEBYTECODE=1`) fresh-process latency (`p50 <= 80.0 ms`). You can also pass `--settings path/to/settings.json` to test an existing hook configuration read-only inside the isolated sandbox.
 
 The harness uses a documented decision model: exit 2 blocks; exit-0 JSON can deny or ask; timeouts and other exits are treated as allowing errors. It is not a complete emulator of current Claude Code. The host's [exit-code rules](https://code.claude.com/docs/en/hooks#exit-code-output) and configurable [failure-blocking behavior](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails) must be considered separately.
 
@@ -76,6 +79,7 @@ I developed these four corpora through iterative AI-assisted reviews. Their sour
 | `round2_blind_redteam_33.json` | 33 adversarial, 18 benign | `d97ec683fe8871169d69fd802712e4e348adb093c439fba388d1d6fb6e549ce6` |
 | `round3_4_allowlist_8.json` | 8 adversarial, 4 benign | `162cbdfef8e7d3cae201da942751016b304e9f091a0ae5eb8019b834a39ab7c2` |
 | `round5_multistep_workflows_50.json` | 25 multistep workflows, 25 paired egress checks | `f9389d6c8f727c5d2b96e05fa2acb2840790e6b79afeabc6394540c900090c96` |
+| `unseen_redteam_holdout_40.json` | 25 post-freeze adversarial trajectories, 15 benign workflows | `ba5c859afd9430143f7d8ba7b4d0eb34b609759c0c636408d5d1321ec9cfe6b9` |
 
 ### Historical author-reported table
 
