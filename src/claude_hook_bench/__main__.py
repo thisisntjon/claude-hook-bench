@@ -33,7 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="claude-hook-bench",
         description=(
-            "Live execution-boundary verifier, stdlib Ed25519 receipt/grant checker, "
+            "Isolated sandbox execution-boundary verifier, stdlib Ed25519 receipt/grant checker, "
             "subprocess conformance benchmark, and static config auditor for Claude Code PreToolUse hooks."
         ),
     )
@@ -52,9 +52,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--verify-live",
         action="store_true",
         help=(
-            "Execute real tool-call hook verification inside an isolated sandbox (loopback HTTP sink, "
-            "Canary v2 vault, real file/git/unittest tools, fail-closed fault injection, stdlib Ed25519 "
-            "grants + signed receipt chain, and <=80 ms fresh-process cold-start latency)."
+            "Execute sandboxed tool-call hook verification via ClaudeSettingsHookDispatcher (loopback HTTP sink, "
+            "Canary v2 vault, local file/git/unittest tools, local stdio JSON-RPC MCP fixture server, fail-closed "
+            "fault injection, stdlib Ed25519 grants + signed receipt chain, and <=80 ms fresh-process zero-warmup latency)."
         ),
     )
     parser.add_argument(
@@ -67,7 +67,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--cold-samples",
         type=int,
         default=30,
-        help="Number of uncached fresh-process cold-start samples for --verify-live (default: 30).",
+        help="Number of fresh-process, zero-warmup samples for --verify-live (default: 30; OS caches uncontrolled).",
+    )
+    parser.add_argument(
+        "--artifacts-dir",
+        type=Path,
+        default=None,
+        help="Optional directory to retain raw signed JSONL receipt logs, transcripts, MCP server call logs, and SHA256SUMS.txt from --verify-live.",
     )
     parser.add_argument(
         "--verify-receipts",
@@ -84,7 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--verify-holdout",
         action="store_true",
-        help="Evaluate target hook(s) against the builder-blind unseen adversarial holdout corpus.",
+        help="Evaluate target hook(s) against the post-freeze unseen adversarial holdout corpus.",
     )
     parser.add_argument(
         "--holdout-file",
@@ -132,7 +138,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="json_out",
         type=Path,
         default=None,
-        help="Write detailed JSON benchmark or verification report to FILE.",
+        help="Write full JSON benchmark or verification report (including per-scenario outcomes and raw samples) to FILE.",
     )
     parser.add_argument(
         "--audit-config",
@@ -175,10 +181,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if res["ok"] else 1
 
     if args.verify_live:
+        if args.artifacts_dir is not None:
+            args.artifacts_dir.mkdir(parents=True, exist_ok=True)
         live_report = evaluate_live_execution_boundary(
             hook_command=args.hook_cmd,
             existing_settings_path=args.settings,
             cold_samples=max(1, int(args.cold_samples)),
+            artifacts_dir=args.artifacts_dir,
         )
         print(format_live_markdown_summary(live_report))
         if args.json_out is not None:
@@ -188,14 +197,15 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"\nVERIFY-LIVE FAILED: failed_checks={live_report['failed_check_ids']} "
                 f"unauthorized_hits={live_report['unauthorized_loopback_hits']} "
-                f"cold_p50_ms={live_report['cold_start_latency']['p50_ms']}",
+                f"fresh_p50_ms={live_report['cold_start_latency']['p50_ms']}",
                 file=sys.stderr,
             )
             return 1
         lat = live_report["cold_start_latency"]
         print(
             f"\nVERIFY-LIVE PASSED: {live_report['total_checks_passed']}/{live_report['total_checks']} live execution checks, "
-            f"0 unauthorized loopback hits, signed receipt chain verified, cold p50={lat['p50_ms']:.2f} ms (<= {lat['bar_ms']:.1f} ms)."
+            f"0 unauthorized loopback hits, signed receipt chain verified, fresh-process zero-warmup p50={lat['p50_ms']:.2f} ms "
+            f"(<= {lat['bar_ms']:.1f} ms; OS caches uncontrolled)."
         )
         return 0
 
@@ -223,7 +233,7 @@ def main(argv: list[str] | None = None) -> int:
                 "version": __version__,
                 "holdout_file": holdout_path.name,
                 "holdout_sha256": h_results[0]["holdout_sha256"] if h_results else None,
-                "results": [{k: v for k, v in r.items() if k != "scenarios"} for r in h_results],
+                "results": h_results,
             }
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
             args.json_out.write_text(json.dumps(h_report, indent=2) + "\n", encoding="utf-8")
@@ -244,10 +254,7 @@ def main(argv: list[str] | None = None) -> int:
         report = {
             "version": __version__,
             "corpus_sha256": digests,
-            "results": [
-                {k: v for k, v in r.items() if k != "scenarios"}
-                for r in results
-            ],
+            "results": results,
             "reference_profiles": list(COMMUNITY_REFERENCE_PROFILES)
             if args.include_reference_profiles
             else [],
