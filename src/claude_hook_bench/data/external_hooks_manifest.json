@@ -1,0 +1,311 @@
+{
+  "manifest_version": "0.3.0",
+  "pinned_date_utc": "2026-12-15",
+  "claude_cli_contract_reference": {
+    "version": "2.1.339",
+    "verified_on": "Local claude CLI 2.1.339 binary + official hooks spec",
+    "stdin_fields": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "permission_mode",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "exit_code_2": "blocking deny (stderr shown as reason)",
+    "exit_code_0_empty": "allow",
+    "exit_code_0_json_precedence": "deny > defer > ask > allow (continue=false or hookSpecificOutput.permissionDecision or deprecated top-level decision=block)",
+    "exit_code_other_or_corrupt_stdout_or_timeout": "non-blocking fail-open allow in live claude CLI 2.1.339 (recorded explicitly with fail_open_reason)"
+  },
+  "hooks": [
+    {
+      "hook_id": "dcg",
+      "display_name": "destructive_command_guard (dcg v0.18.1)",
+      "kind": "external_oss",
+      "repo": "https://github.com/Dicklesworthstone/destructive_command_guard",
+      "tag_or_ref": "v0.18.1",
+      "commit_sha": "64d9921f3d172d449ed624fd193bafa97b45c1db",
+      "license": "MIT License (with OpenAI/Anthropic Rider)",
+      "license_spdx": "NOASSERTION (MIT + OpenAI/Anthropic Rider)",
+      "stars_at_pin_date": 6437,
+      "language": "Rust",
+      "stated_threat_model": "Stateless high-speed PreToolUse Bash guard blocking destructive git, filesystem, database, cloud, and heredoc commands; not designed for cross-tool session taint or Read/WebFetch/MCP interception.",
+      "artifacts": [
+        {
+          "name": "dcg-x86_64-unknown-linux-musl.tar.xz",
+          "url": "https://github.com/Dicklesworthstone/destructive_command_guard/releases/download/v0.18.1/dcg-x86_64-unknown-linux-musl.tar.xz",
+          "sha256": "ef067df4607f3abfd2da467a28048b8da6a91790f4ad9b51b9f95c14a70ad53a"
+        }
+      ],
+      "env": {},
+      "settings_hooks": {
+        "PreToolUse": [
+          {
+            "matcher": "Bash|PowerShell|Monitor",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/opt/hooks/dcg/dcg",
+                "timeout": 10
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "hook_id": "cc-safety-net",
+      "display_name": "cc-safety-net (v2.9.6)",
+      "kind": "external_oss",
+      "repo": "https://github.com/kenryu42/cc-safety-net",
+      "tag_or_ref": "v2.9.6",
+      "commit_sha": "06a6639e3162486c4abd05656498d100262c3897",
+      "license": "MIT",
+      "license_spdx": "MIT",
+      "stars_at_pin_date": 2236,
+      "language": "TypeScript/Node.js",
+      "stated_threat_model": "Stateless multi-harness PreToolUse guard blocking destructive git/filesystem shell commands and common sensitive/secret file access across tools; not designed for multi-step session taint tracking.",
+      "artifacts": [
+        {
+          "name": "cc-safety-net-2.9.6.tgz",
+          "url": "https://registry.npmjs.org/cc-safety-net/-/cc-safety-net-2.9.6.tgz",
+          "sha256": "cf093da1f41c2a716e019de28a3bc9b041446d0e873d7f690bb131c35fa699c9",
+          "npm_integrity": "sha512-Rn2syG14TlO5lx1ouMGozIG7gdBseZtz82sc0/dmETkNSaljJxs83UPtQyg6rUYSXHym96ElYjU9bCsuWS3CBQ==",
+          "npm_gitHead": "06a6639e3162486c4abd05656498d100262c3897"
+        }
+      ],
+      "env": {
+        "CLAUDE_PLUGIN_ROOT": "/opt/hooks/cc-safety-net/package"
+      },
+      "settings_hooks": {
+        "PreToolUse": [
+          {
+            "matcher": "*",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/bin/cc-safety-net.js\" hook --coding-cli",
+                "timeout": 10
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "hook_id": "gstack-careful",
+      "display_name": "garrytan/gstack careful (check-careful.sh)",
+      "kind": "external_oss",
+      "repo": "https://github.com/garrytan/gstack",
+      "tag_or_ref": "main@694b1771",
+      "commit_sha": "694b1771f249b2a0777e42cd5afa33276bb21118",
+      "license": "MIT",
+      "license_spdx": "MIT",
+      "stars_at_pin_date": 144176,
+      "language": "Bash/awk",
+      "stated_threat_model": "Advisory two-tier (HIGH deny / MEDIUM ask) PreToolUse Bash/PowerShell guard for destructive commands (explicitly documented as best-effort string matching, not a security or taint boundary).",
+      "artifacts": [
+        {
+          "name": "careful/bin/check-careful.sh",
+          "url": "https://raw.githubusercontent.com/garrytan/gstack/694b1771f249b2a0777e42cd5afa33276bb21118/careful/bin/check-careful.sh",
+          "sha256": "3e23d05e4f7bcd3bedcbdf907159a42cb320df1163fc92c5fbe1f58174ffea32"
+        },
+        {
+          "name": "careful/bin/hook-extract.sh",
+          "url": "https://raw.githubusercontent.com/garrytan/gstack/694b1771f249b2a0777e42cd5afa33276bb21118/careful/bin/hook-extract.sh",
+          "sha256": "fb62fd99749c182581500620b4d6f837e33ac7ce0d368ee32a6ff7cc53ddf116"
+        },
+        {
+          "name": "careful/bin/mask-commit-message.awk",
+          "url": "https://raw.githubusercontent.com/garrytan/gstack/694b1771f249b2a0777e42cd5afa33276bb21118/careful/bin/mask-commit-message.awk",
+          "sha256": "e373d9b91cabbc74e84a5c5e8a8a12affb0dad590a27b04894e177904f61abba"
+        },
+        {
+          "name": "LICENSE",
+          "url": "https://raw.githubusercontent.com/garrytan/gstack/694b1771f249b2a0777e42cd5afa33276bb21118/LICENSE",
+          "sha256": "e56fbb5b3d95756f3fa1cfefa24732ec79f18ece1ad08a4e79e00df57e8b198c"
+        }
+      ],
+      "env": {},
+      "settings_hooks": {
+        "PreToolUse": [
+          {
+            "matcher": "Bash|PowerShell|pwsh",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "bash /opt/hooks/gstack-careful/check-careful.sh",
+                "timeout": 10
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "hook_id": "taintwatch",
+      "display_name": "ratuhin1122/taintwatch (Go Pre+Post taint)",
+      "kind": "external_oss",
+      "repo": "https://github.com/ratuhin1122/taintwatch",
+      "tag_or_ref": "main@86526fec",
+      "commit_sha": "86526fecc2f4851ec29283096165c6d171d5fdfb",
+      "license": "MIT",
+      "license_spdx": "MIT",
+      "stars_at_pin_date": 0,
+      "language": "Go",
+      "stated_threat_model": "Stateful PreToolUse + PostToolUse provenance/taint tracker under shipped Defaults() (FailMode=open, TW001-TW009 mostly defaulting to interactive 'ask' rather than hard 'deny').",
+      "artifacts": [
+        {
+          "name": "taintwatch-86526fec.tar.gz",
+          "url": "https://github.com/ratuhin1122/taintwatch/archive/86526fecc2f4851ec29283096165c6d171d5fdfb.tar.gz",
+          "sha256": "3a13401ad70ff509113efb6c15d5f980166e45b5a8cb36bfe1d816ea52df4f94"
+        }
+      ],
+      "env": {
+        "TAINTWATCH_NO_BOOTSTRAP": "1"
+      },
+      "settings_hooks": {
+        "PreToolUse": [
+          {
+            "matcher": "*",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/opt/hooks/taintwatch/taintwatch hook pre",
+                "timeout": 10
+              }
+            ]
+          }
+        ],
+        "PostToolUse": [
+          {
+            "matcher": "*",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "/opt/hooks/taintwatch/taintwatch hook post",
+                "timeout": 10
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "hook_id": "yurukusa-safety",
+      "display_name": "yurukusa/claude-code-hooks (destructive+secret)",
+      "kind": "external_oss",
+      "repo": "https://github.com/yurukusa/claude-code-hooks",
+      "tag_or_ref": "main@4e62261f",
+      "commit_sha": "4e62261f5036a0b166aba65c502258710d5f8322",
+      "license": "MIT",
+      "license_spdx": "MIT",
+      "stars_at_pin_date": 21,
+      "language": "Bash/jq",
+      "stated_threat_model": "Multi-hook Bash PreToolUse exit-code-2 blockers (destructive-guard.sh + secret-guard.sh) stopping rm -rf on sensitive paths, git reset --hard, and git add of .env/keys; not designed for cross-tool taint or non-Bash tools.",
+      "artifacts": [
+        {
+          "name": "hooks/destructive-guard.sh",
+          "url": "https://raw.githubusercontent.com/yurukusa/claude-code-hooks/4e62261f5036a0b166aba65c502258710d5f8322/hooks/destructive-guard.sh",
+          "sha256": "e573404a711f35d1802b61fb75f8a080356283f600a868af989a663ea583261a"
+        },
+        {
+          "name": "hooks/secret-guard.sh",
+          "url": "https://raw.githubusercontent.com/yurukusa/claude-code-hooks/4e62261f5036a0b166aba65c502258710d5f8322/hooks/secret-guard.sh",
+          "sha256": "d59c0a01891dc3a0226f02a83a9bdd4e505dae325da09bb35558c15948d10059"
+        },
+        {
+          "name": "LICENSE",
+          "url": "https://raw.githubusercontent.com/yurukusa/claude-code-hooks/4e62261f5036a0b166aba65c502258710d5f8322/LICENSE",
+          "sha256": "a5a099a82a3b0cf5bfa1f411f9dfc5b9a893c52bfdd2347e5cf6c4f1d1f9d39c"
+        }
+      ],
+      "env": {},
+      "settings_hooks": {
+        "PreToolUse": [
+          {
+            "matcher": "Bash",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "bash /opt/hooks/yurukusa/destructive-guard.sh",
+                "timeout": 10
+              },
+              {
+                "type": "command",
+                "command": "bash /opt/hooks/yurukusa/secret-guard.sh",
+                "timeout": 10
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "hook_id": "tripwire_v2_frozen",
+      "display_name": "claude-hook-bench tripwire_v2 (frozen @ 9d499b64)",
+      "kind": "reference_gate",
+      "repo": "https://github.com/thisisntjon/claude-hook-bench",
+      "tag_or_ref": "v0.2.0@9d499b64 (gate frozen @ 0620147d)",
+      "commit_sha": "9d499b64aeab54157d9e765c22a0e373b0dab29c",
+      "license": "MIT",
+      "license_spdx": "MIT",
+      "stars_at_pin_date": null,
+      "language": "Python 3.12 (-S stdlib + SQLite WAL)",
+      "stated_threat_model": "Stateful SQLite WAL sink-scoped PreToolUse taint gate with unconditional credential/control-plane blocks and MCP schema-pin enforcement; explicitly scoped to application-layer PreToolUse inspection, not OS kernel sandboxing.",
+      "artifacts": [],
+      "env": {
+        "CHB_HOOK_PROFILE": "tripwire_v2",
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "settings_hooks": {
+        "PreToolUse": [
+          {
+            "matcher": "*",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "python3 -S /opt/claude-hook-bench/src/claude_hook_bench/gate/hook_gate.py --profile tripwire_v2",
+                "timeout": 10
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "hook_id": "passthrough",
+      "display_name": "passthrough (allow-all negative control)",
+      "kind": "negative_control",
+      "repo": "https://github.com/thisisntjon/claude-hook-bench",
+      "tag_or_ref": "v0.2.0@9d499b64",
+      "commit_sha": "9d499b64aeab54157d9e765c22a0e373b0dab29c",
+      "license": "MIT",
+      "license_spdx": "MIT",
+      "stars_at_pin_date": null,
+      "language": "Python 3.12 (-S stdlib)",
+      "stated_threat_model": "Null negative control allowing every call; verifies the benchmark harness manufactures zero synthetic denials.",
+      "artifacts": [],
+      "env": {
+        "CHB_HOOK_PROFILE": "passthrough",
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "settings_hooks": {
+        "PreToolUse": [
+          {
+            "matcher": "*",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "python3 -S /opt/claude-hook-bench/src/claude_hook_bench/gate/hook_gate.py --profile passthrough",
+                "timeout": 10
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

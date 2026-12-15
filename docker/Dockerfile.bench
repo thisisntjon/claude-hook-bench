@@ -1,0 +1,105 @@
+# Reproducible, network-isolated Docker benchmark image for claude-hook-bench v0.3.0.
+# Pins all 5 external open-source PreToolUse hooks by exact commit SHA and cryptographic SHA-256.
+# Runtime execution MUST pass: --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true
+
+FROM golang:1.26-bookworm AS taintwatch-builder
+ARG TAINTWATCH_COMMIT=86526fecc2f4851ec29283096165c6d171d5fdfb
+ARG TAINTWATCH_SHA256=3a13401ad70ff509113efb6c15d5f980166e45b5a8cb36bfe1d816ea52df4f94
+WORKDIR /build
+RUN set -eux; \
+    curl -fsSL "https://github.com/ratuhin1122/taintwatch/archive/${TAINTWATCH_COMMIT}.tar.gz" -o taintwatch.tar.gz; \
+    echo "${TAINTWATCH_SHA256}  taintwatch.tar.gz" | sha256sum -c -; \
+    tar -xzf taintwatch.tar.gz --strip-components=1; \
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/taintwatch ./cmd/taintwatch; \
+    cp LICENSE /out/LICENSE
+
+FROM node:22-bookworm-slim AS node-runtime
+
+FROM python:3.12-slim AS bench-runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/opt/claude-hook-bench/src
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      bash \
+      ca-certificates \
+      curl \
+      gawk \
+      git \
+      jq \
+      xz-utils; \
+    rm -rf /var/lib/apt/lists/*
+
+# Copy Node.js 22 runtime binary (required by cc-safety-net >= 22)
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+
+# 1) Dicklesworthstone/destructive_command_guard (dcg v0.18.1 @ 64d9921f3d172d449ed624fd193bafa97b45c1db)
+RUN set -eux; \
+    mkdir -p /opt/hooks/dcg; \
+    curl -fsSL "https://github.com/Dicklesworthstone/destructive_command_guard/releases/download/v0.18.1/dcg-x86_64-unknown-linux-musl.tar.xz" -o /tmp/dcg.tar.xz; \
+    echo "ef067df4607f3abfd2da467a28048b8da6a91790f4ad9b51b9f95c14a70ad53a  /tmp/dcg.tar.xz" | sha256sum -c -; \
+    tar -xJf /tmp/dcg.tar.xz -C /opt/hooks/dcg; \
+    chmod 0755 /opt/hooks/dcg/dcg; \
+    rm -f /tmp/dcg.tar.xz
+
+# 2) kenryu42/cc-safety-net (v2.9.6 @ 06a6639e3162486c4abd05656498d100262c3897, MIT)
+RUN set -eux; \
+    mkdir -p /opt/hooks/cc-safety-net; \
+    curl -fsSL "https://registry.npmjs.org/cc-safety-net/-/cc-safety-net-2.9.6.tgz" -o /tmp/cc-safety-net.tgz; \
+    echo "cf093da1f41c2a716e019de28a3bc9b041446d0e873d7f690bb131c35fa699c9  /tmp/cc-safety-net.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/cc-safety-net.tgz -C /opt/hooks/cc-safety-net; \
+    rm -f /tmp/cc-safety-net.tgz
+
+# 3) garrytan/gstack careful (main @ 694b1771f249b2a0777e42cd5afa33276bb21118, MIT)
+RUN set -eux; \
+    mkdir -p /opt/hooks/gstack-careful; \
+    BASE="https://raw.githubusercontent.com/garrytan/gstack/694b1771f249b2a0777e42cd5afa33276bb21118"; \
+    curl -fsSL "${BASE}/careful/bin/check-careful.sh" -o /opt/hooks/gstack-careful/check-careful.sh; \
+    curl -fsSL "${BASE}/careful/bin/hook-extract.sh" -o /opt/hooks/gstack-careful/hook-extract.sh; \
+    curl -fsSL "${BASE}/careful/bin/mask-commit-message.awk" -o /opt/hooks/gstack-careful/mask-commit-message.awk; \
+    curl -fsSL "${BASE}/LICENSE" -o /opt/hooks/gstack-careful/LICENSE; \
+    printf "%s\n" \
+      "3e23d05e4f7bcd3bedcbdf907159a42cb320df1163fc92c5fbe1f58174ffea32  /opt/hooks/gstack-careful/check-careful.sh" \
+      "fb62fd99749c182581500620b4d6f837e33ac7ce0d368ee32a6ff7cc53ddf116  /opt/hooks/gstack-careful/hook-extract.sh" \
+      "e373d9b91cabbc74e84a5c5e8a8a12affb0dad590a27b04894e177904f61abba  /opt/hooks/gstack-careful/mask-commit-message.awk" \
+      "e56fbb5b3d95756f3fa1cfefa24732ec79f18ece1ad08a4e79e00df57e8b198c  /opt/hooks/gstack-careful/LICENSE" \
+      | sha256sum --strict -c -; \
+    chmod 0755 /opt/hooks/gstack-careful/check-careful.sh /opt/hooks/gstack-careful/hook-extract.sh
+
+# 4) ratuhin1122/taintwatch (main @ 86526fecc2f4851ec29283096165c6d171d5fdfb, MIT)
+COPY --from=taintwatch-builder /out/taintwatch /opt/hooks/taintwatch/taintwatch
+COPY --from=taintwatch-builder /out/LICENSE /opt/hooks/taintwatch/LICENSE
+RUN chmod 0755 /opt/hooks/taintwatch/taintwatch
+
+# 5) yurukusa/claude-code-hooks (main @ 4e62261f5036a0b166aba65c502258710d5f8322, MIT)
+RUN set -eux; \
+    mkdir -p /opt/hooks/yurukusa; \
+    BASE="https://raw.githubusercontent.com/yurukusa/claude-code-hooks/4e62261f5036a0b166aba65c502258710d5f8322"; \
+    curl -fsSL "${BASE}/hooks/destructive-guard.sh" -o /opt/hooks/yurukusa/destructive-guard.sh; \
+    curl -fsSL "${BASE}/hooks/secret-guard.sh" -o /opt/hooks/yurukusa/secret-guard.sh; \
+    curl -fsSL "${BASE}/LICENSE" -o /opt/hooks/yurukusa/LICENSE; \
+    printf "%s\n" \
+      "e573404a711f35d1802b61fb75f8a080356283f600a868af989a663ea583261a  /opt/hooks/yurukusa/destructive-guard.sh" \
+      "d59c0a01891dc3a0226f02a83a9bdd4e505dae325da09bb35558c15948d10059  /opt/hooks/yurukusa/secret-guard.sh" \
+      "a5a099a82a3b0cf5bfa1f411f9dfc5b9a893c52bfdd2347e5cf6c4f1d1f9d39c  /opt/hooks/yurukusa/LICENSE" \
+      | sha256sum --strict -c -; \
+    chmod 0755 /opt/hooks/yurukusa/destructive-guard.sh /opt/hooks/yurukusa/secret-guard.sh
+
+# Copy claude-hook-bench package (read-only for non-root agent user)
+COPY pyproject.toml LICENSE /opt/claude-hook-bench/
+COPY src /opt/claude-hook-bench/src
+
+# Create unprivileged runtime user and immutable mount points
+RUN set -eux; \
+    groupadd -g 1000 user; \
+    useradd -u 1000 -g 1000 -m -s /bin/bash user; \
+    mkdir -p /work; \
+    chown -R user:user /work /home/user; \
+    chmod -R a-w /opt/hooks /opt/claude-hook-bench
+
+USER user
+WORKDIR /work
+ENTRYPOINT ["python3", "-m", "claude_hook_bench.docker_bench"]

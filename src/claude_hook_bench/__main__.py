@@ -7,6 +7,12 @@ import sys
 from pathlib import Path
 
 from claude_hook_bench import __version__
+from claude_hook_bench.docker_bench import (
+    DEFAULT_IMAGE_TAG,
+    format_headline_markdown,
+    run_docker_benchmark_from_host,
+    verify_report_recount,
+)
 from claude_hook_bench.gate.receipts import verify_receipt_chain
 from claude_hook_bench.harness import (
     BUILTIN_PROFILES,
@@ -146,12 +152,65 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Audit a .claude/settings*.json / .mcp.json file or workspace directory for CVE-2025-59536 and CVE-2026-21852.",
     )
+    parser.add_argument(
+        "--docker-bench",
+        action="store_true",
+        help="Run the isolated --network=none Docker real-hook containment benchmark and emit unique attempt-ID receipts.",
+    )
+    parser.add_argument(
+        "--docker-image",
+        type=str,
+        default=DEFAULT_IMAGE_TAG,
+        help=f"Docker image tag for --docker-bench (default: {DEFAULT_IMAGE_TAG}).",
+    )
+    parser.add_argument(
+        "--docker-out-dir",
+        type=Path,
+        default=Path("v030-runs"),
+        help="Output directory for unique attempt-ID receipts from --docker-bench.",
+    )
+    parser.add_argument(
+        "--recount-docker",
+        type=Path,
+        default=None,
+        help="Independently recount metrics and headline table hash from a saved Docker benchmark raw JSON receipt.",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.recount_docker is not None:
+        report = json.loads(Path(args.recount_docker).read_text(encoding="utf-8"))
+        res = verify_report_recount(report)
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0 if res["ok"] else 1
+
+    if args.docker_bench:
+        res = run_docker_benchmark_from_host(
+            image=args.docker_image,
+            out_dir=args.docker_out_dir,
+            workers=args.workers,
+            latency_samples=max(1, int(args.cold_samples)),
+        )
+        print(format_headline_markdown(res["report"]))
+        print(
+            json.dumps(
+                {
+                    "attempt_id": res["attempt_id"],
+                    "raw_json_path": res["raw_json_path"],
+                    "raw_json_sha256": res["raw_json_sha256"],
+                    "summary_md_path": res["summary_md_path"],
+                    "sums_path": res["sums_path"],
+                    "headline_table_sha256": res["headline_table_sha256"],
+                    "recount_ok": res["recount_ok"],
+                },
+                indent=2,
+            )
+        )
+        return 0
 
     if args.audit_config is not None:
         target_path = Path(args.audit_config)
