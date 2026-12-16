@@ -18,7 +18,7 @@ To install a staged or delivered `v0.3.0` wheel offline with hash verification, 
 python -m venv clean-venv
 # Linux / macOS: source clean-venv/bin/activate
 # Windows PowerShell: .\clean-venv\Scripts\Activate.ps1
-python -m pip install --no-index --find-links ./wheelhouse --no-deps --require-hashes -r wheel-requirements.txt
+python -m pip install --no-index --find-links ./wheelhouse --no-deps --require-hashes -r ./wheelhouse/wheel-requirements.txt
 claude-hook-bench --version
 ```
 
@@ -67,7 +67,7 @@ python -m claude_hook_bench --verify-receipts path/to/state_dir
 docker build -f docker/Dockerfile.bench -t claude-hook-bench:v0.3.0 .
 python -m claude_hook_bench --docker-smoke --docker-out-dir ./v030-smoke
 python -m claude_hook_bench --docker-bench --docker-out-dir ./v030-runs
-python -m claude_hook_bench --recount-docker ./v030-runs/attempt-*-raw.json
+python -m claude_hook_bench --recount-docker ./v030-runs/attempt-<attempt-id>-raw.json
 ```
 
 `pytest` (or `python -m unittest discover -s tests -v`) runs all `40` unit, RFC 8032 `Ed25519`, live-boundary, holdout-export, `10,000`-case parser-fuzz, and `v0.3.0` Docker contract/coverage-recount test methods with zero skipped tests in a zero-dependency standard-library install. `--verify` checks the 166 four-round conformance scenarios. `--verify-live` dispatches `.claude/settings.json` `PreToolUse` hooks through `ClaudeSettingsHookDispatcher` against an isolated temporary workspace, Canary v2 secret vault, ephemeral `127.0.0.1:0` HTTP capture server, local stdio JSON-RPC 2.0 MCP fixture server (`ci_status`), fail-closed fault injections, subprocess `Ed25519` single-use `ApprovalGrant`s, signed SHA-256 receipt chains, and `N = 30` fresh-process, zero-warmup (`python -S`, `PYTHONDONTWRITEBYTECODE=1`; OS/filesystem caches uncontrolled; `sys._base_executable` used to avoid Windows `venvlauncher.exe` wrapper overhead) timing samples (`p50 <= 80.0 ms`).
