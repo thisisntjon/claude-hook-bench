@@ -39,8 +39,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="claude-hook-bench",
         description=(
-            "Isolated sandbox execution-boundary verifier, stdlib Ed25519 receipt/grant checker, "
-            "subprocess conformance benchmark, and static config auditor for Claude Code PreToolUse hooks."
+            "Isolated Docker real-hook containment benchmark (emulating Claude CLI 2.1.339 PreToolUse semantics), "
+            "sandbox execution-boundary verifier, stdlib Ed25519 receipt/grant checker, and static config auditor."
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -155,7 +155,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--docker-bench",
         action="store_true",
-        help="Run the isolated --network=none Docker real-hook containment benchmark and emit unique attempt-ID receipts.",
+        help="Run the isolated --network=none Docker real-hook containment benchmark (emulating Claude CLI 2.1.339 PreToolUse contract) and emit unique attempt-ID receipts.",
+    )
+    parser.add_argument(
+        "--docker-smoke",
+        action="store_true",
+        help="Run the 6-scenario isolated Docker smoke benchmark (--smoke-only) with unique attempt-ID receipts.",
     )
     parser.add_argument(
         "--docker-image",
@@ -183,17 +188,20 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.recount_docker is not None:
-        report = json.loads(Path(args.recount_docker).read_text(encoding="utf-8"))
-        res = verify_report_recount(report)
+        raw_p = Path(args.recount_docker)
+        sib_md = raw_p.with_name(raw_p.name[:-9] + "-summary.md") if raw_p.name.endswith("-raw.json") else None
+        report = json.loads(raw_p.read_text(encoding="utf-8"))
+        res = verify_report_recount(report, summary_md_path=sib_md)
         print(json.dumps(res, indent=2, sort_keys=True))
         return 0 if res["ok"] else 1
 
-    if args.docker_bench:
+    if args.docker_bench or args.docker_smoke:
         res = run_docker_benchmark_from_host(
             image=args.docker_image,
             out_dir=args.docker_out_dir,
             workers=args.workers,
             latency_samples=max(1, int(args.cold_samples)),
+            smoke_only=bool(args.docker_smoke),
         )
         print(format_headline_markdown(res["report"]))
         print(

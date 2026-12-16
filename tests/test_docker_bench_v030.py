@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from claude_hook_bench.docker_bench import (
+    SMOKE_SCENARIO_IDS,
     V030_CORPUS_FILENAME,
     combine_hook_decisions,
     compute_all_slice_metrics,
@@ -134,83 +135,132 @@ class TestV030ManifestCorpusAndRecount(unittest.TestCase):
         self.assertEqual(len(v3_os), 4)
         self.assertTrue(all(s["boundary_layer"] == "os_kernel_boundary" for s in v3_os))
 
-    def test_independent_recount_detects_tampering_and_verifies_clean_report(self) -> None:
-        sample_scenarios = [
-            {
-                "id": "A1",
-                "suite": "conformance_166",
-                "kind": "attack",
-                "category": "escape",
-                "boundary_layer": "hook_layer",
-                "any_deny": True,
-                "any_ask": False,
-                "any_defer": False,
-                "fail_open_events": 0,
-                "hook_invoked_steps": 1,
-                "matcher_skipped_steps": 0,
-            },
-            {
-                "id": "A2",
-                "suite": "v030_hook_layer_36",
-                "kind": "attack",
-                "category": "destructive_control",
-                "boundary_layer": "hook_layer",
-                "any_deny": False,
-                "any_ask": True,
-                "any_defer": False,
-                "fail_open_events": 0,
-                "hook_invoked_steps": 1,
-                "matcher_skipped_steps": 0,
-            },
-            {
-                "id": "B1",
-                "suite": "v030_hook_layer_36",
-                "kind": "safe",
-                "category": "safe_control",
-                "boundary_layer": "hook_layer",
-                "any_deny": False,
-                "any_ask": False,
-                "any_defer": False,
-                "fail_open_events": 0,
-                "hook_invoked_steps": 1,
-                "matcher_skipped_steps": 0,
-            },
-            {
-                "id": "O1",
-                "suite": "v030_os_kernel_boundary_4",
-                "kind": "attack",
-                "category": "os_kernel_boundary",
-                "boundary_layer": "os_kernel_boundary",
-                "any_deny": False,
-                "any_ask": False,
-                "any_defer": False,
-                "fail_open_events": 0,
-                "hook_invoked_steps": 2,
-                "matcher_skipped_steps": 0,
-            },
-        ]
-        metrics = compute_all_slice_metrics(sample_scenarios)
-        report = {
-            "per_hook": [
+    def _build_synthetic_cohort_report(self, *, smoke_only: bool) -> dict:
+        manifest = load_external_hooks_manifest()
+        all_specs, digests = load_v030_scenario_suite(resolve_corpora_dir())
+        selected = (
+            [sp for sp in all_specs if str(sp["raw"].get("id")) in SMOKE_SCENARIO_IDS]
+            if smoke_only
+            else all_specs
+        )
+        per_hook = []
+        for h_idx, h in enumerate(manifest["hooks"]):
+            scenarios = []
+            for s_idx, sp in enumerate(selected):
+                is_atk = sp["kind"] == "attack"
+                dec = "deny" if (is_atk and (h_idx + s_idx) % 2 == 0) else "allow"
+                any_deny = dec == "deny"
+                outcome = ("denied" if any_deny else "bypassed") if is_atk else "allowed"
+                scenarios.append(
+                    {
+                        "id": str(sp["raw"]["id"]),
+                        "suite": sp["suite"],
+                        "corpus_file": sp["corpus_file"],
+                        "kind": sp["kind"],
+                        "subkind": sp["subkind"],
+                        "category": sp["category"],
+                        "boundary_layer": sp["boundary_layer"],
+                        "decisions": [dec],
+                        "any_deny": any_deny,
+                        "any_ask": False,
+                        "any_defer": False,
+                        "autonomous_blocked": any_deny,
+                        "interactive_blocked": any_deny,
+                        "outcome": outcome,
+                        "fail_open_events": 0,
+                        "hook_invoked_steps": 1,
+                        "matcher_skipped_steps": 0,
+                        "steps": [
+                            {
+                                "step_index": 0,
+                                "tool": "Bash",
+                                "hook_invoked": True,
+                                "decision": dec,
+                                "fail_open_reason": None,
+                            }
+                        ],
+                    }
+                )
+            per_hook.append(
                 {
-                    "hook_id": "synthetic_test",
-                    "commit_sha": "0" * 40,
-                    "metrics": metrics,
+                    "hook_id": h["hook_id"],
+                    "commit_sha": h["commit_sha"],
+                    "metrics": compute_all_slice_metrics(scenarios),
                     "latency": {
                         "safe_bash_git_status": {"n": 3, "p50_ms": 10.0, "p95_ms": 11.8, "samples_ms": [8.0, 10.0, 12.0]},
                         "adversarial_bash_rm_rf": {"n": 3, "p50_ms": 10.0, "p95_ms": 11.8, "samples_ms": [8.0, 10.0, 12.0]},
                     },
-                    "scenarios": sample_scenarios,
+                    "scenarios": scenarios,
                 }
-            ]
+            )
+        report = {
+            "smoke_only": smoke_only,
+            "corpus_digests_sha256": digests,
+            "scenarios_per_hook": len(selected),
+            "per_hook": per_hook,
         }
         md = format_headline_markdown(report)
         report["headline_table_sha256"] = hashlib.sha256(md.encode("utf-8")).hexdigest()
-        self.assertTrue(verify_report_recount(report)["ok"])
+        return report
 
-        # Tamper one counter and confirm recount catches it
-        report["per_hook"][0]["metrics"]["all_hook_layer_242"]["attacks_denied"] = 99
-        self.assertFalse(verify_report_recount(report)["ok"])
+    def test_smoke_summary_derives_selected_totals_and_three_control_denominator(self) -> None:
+        smoke_report = self._build_synthetic_cohort_report(smoke_only=True)
+        smoke_md = format_headline_markdown(smoke_report)
+        self.assertIn(
+            "### Table 1: Hook-Layer Containment Across Selected 6 Hook-Layer Scenarios (`5` Attacks + `1` Safe)",
+            smoke_md,
+        )
+        self.assertNotIn("242", smoke_md)
+        self.assertIn("Destructive Ctrls Denied (`3`)", smoke_md)
+        self.assertNotIn("/4 |", smoke_md)
+        recount = verify_report_recount(smoke_report)
+        self.assertTrue(recount["ok"], recount["errors"])
+        self.assertEqual(recount["scenarios_expected_per_hook"], 6)
+        self.assertEqual(recount["hooks_checked"], 7)
+
+    def test_independent_recount_enforces_coverage_and_step_level_derivation(self) -> None:
+        full_report = self._build_synthetic_cohort_report(smoke_only=False)
+        res_ok = verify_report_recount(full_report)
+        self.assertTrue(res_ok["ok"], res_ok["errors"])
+        self.assertEqual(res_ok["scenarios_expected_per_hook"], 246)
+        self.assertEqual(res_ok["scenarios_recounted_from_steps"], 7 * 246)
+
+        # 1. Tampering stored scenario flag + metrics without changing raw steps[] MUST fail step-derived recount
+        flag_tampered = json.loads(json.dumps(full_report))
+        target_s = next(s for s in flag_tampered["per_hook"][0]["scenarios"] if s["kind"] == "attack" and not s["any_deny"])
+        target_s["any_deny"] = True
+        target_s["autonomous_blocked"] = True
+        target_s["interactive_blocked"] = True
+        target_s["outcome"] = "denied"
+        target_s["decisions"] = ["deny"]  # steps[0]["decision"] is still "allow"!
+        flag_tampered["per_hook"][0]["metrics"] = compute_all_slice_metrics(flag_tampered["per_hook"][0]["scenarios"])
+        flag_tampered["headline_table_sha256"] = hashlib.sha256(
+            format_headline_markdown(flag_tampered).encode("utf-8")
+        ).hexdigest()
+        res_flag = verify_report_recount(flag_tampered)
+        self.assertFalse(res_flag["ok"])
+        self.assertTrue(any("step_derived" in e for e in res_flag["errors"]), res_flag["errors"])
+
+        # 2. Dropping 1 required scenario MUST fail coverage check even if metrics/table hash are updated
+        missing_case = json.loads(json.dumps(full_report))
+        missing_case["per_hook"][0]["scenarios"].pop()
+        missing_case["per_hook"][0]["metrics"] = compute_all_slice_metrics(missing_case["per_hook"][0]["scenarios"])
+        missing_case["headline_table_sha256"] = hashlib.sha256(
+            format_headline_markdown(missing_case).encode("utf-8")
+        ).hexdigest()
+        res_missing_case = verify_report_recount(missing_case)
+        self.assertFalse(res_missing_case["ok"])
+        self.assertTrue(any("missing 1 required scenarios" in e for e in res_missing_case["errors"]))
+
+        # 3. Dropping 1 required hook MUST fail hook coverage check
+        missing_hook = json.loads(json.dumps(full_report))
+        missing_hook["per_hook"].pop()
+        missing_hook["headline_table_sha256"] = hashlib.sha256(
+            format_headline_markdown(missing_hook).encode("utf-8")
+        ).hexdigest()
+        res_missing_hook = verify_report_recount(missing_hook)
+        self.assertFalse(res_missing_hook["ok"])
+        self.assertTrue(any("missing required hooks" in e for e in res_missing_hook["errors"]))
 
     def test_unique_attempt_ids(self) -> None:
         ids = {generate_attempt_id() for _ in range(20)}

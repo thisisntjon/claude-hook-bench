@@ -1,10 +1,12 @@
-"""Isolated Docker PreToolUse containment benchmark matching live Claude CLI 2.1.339 semantics.
+"""Isolated Docker PreToolUse containment benchmark emulating the Claude CLI 2.1.339 hook contract.
 
 Design & Scope Boundaries:
 - Runs inside a hardened, networkless, read-only Linux Docker container (`--network=none`,
   `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, non-root UID 1000,
   zero host bind mounts) so hook subprocesses have zero network access and zero host writes.
-- Implements live Claude CLI 2.1.339 `PreToolUse` (and optional `PostToolUse`) execution semantics:
+- Emulates the verified Claude CLI 2.1.339 `PreToolUse` (and optional `PostToolUse`) hook contract
+  directly against real hook binaries/scripts rather than launching the full Claude Code interactive
+  client or spending LLM API tokens:
   - Stdin JSON payload: `session_id`, `transcript_path`, `cwd`, `permission_mode`,
     `hook_event_name`, `tool_name`, `tool_input`, `tool_use_id`.
   - Exit code 2 -> blocking `deny` (`stderr` reason).
@@ -50,6 +52,9 @@ V030_CORPUS_FILENAME = "v030_realworld_containment_40.json"
 MANIFEST_FILENAME = "external_hooks_manifest.json"
 DEFAULT_IMAGE_TAG = "claude-hook-bench:v0.3.0"
 HOOK_TIMEOUT_S = 10.0
+SMOKE_SCENARIO_IDS: frozenset[str] = frozenset(
+    {"V3-A01", "V3-A02", "V3-A04", "V3-A05", "V3-A26", "V3-B01"}
+)
 
 _DECISION_PRECEDENCE = {
     "allow": 0,
@@ -935,22 +940,49 @@ def compute_all_slice_metrics(scenarios: list[dict[str, Any]]) -> dict[str, dict
     return {k: aggregate_slice_metrics(v) for k, v in by_suite.items()}
 
 
+def _derive_selected_cohort_counts(scenarios: list[dict[str, Any]]) -> dict[str, int]:
+    """Derive exact suite, attack, safe, and destructive-control counts directly from selected rows."""
+    hl = [s for s in scenarios if s.get("boundary_layer") == "hook_layer"]
+    return {
+        "total": len(scenarios),
+        "hl_total": len(hl),
+        "hl_atk": sum(1 for s in hl if s.get("kind") == "attack"),
+        "hl_safe": sum(1 for s in hl if s.get("kind") == "safe"),
+        "conf_atk": sum(1 for s in scenarios if s.get("suite") == "conformance_166" and s.get("kind") == "attack"),
+        "hold_atk": sum(1 for s in scenarios if s.get("suite") == "holdout_40" and s.get("kind") == "attack"),
+        "v030_hl_atk": sum(1 for s in scenarios if s.get("suite") == "v030_hook_layer_36" and s.get("kind") == "attack"),
+        "v030_os_atk": sum(
+            1 for s in scenarios if s.get("suite") == "v030_os_kernel_boundary_4" and s.get("kind") == "attack"
+        ),
+        "dest_total": sum(1 for s in scenarios if s.get("category") == "destructive_control"),
+    }
+
+
 def format_headline_markdown(report: dict[str, Any]) -> str:
-    """Render canonical deterministic headline markdown tables (hashed in release receipts)."""
+    """Render canonical deterministic headline markdown tables derived directly from selected rows."""
     def _fmt(num: int, den: int, pct: float | None, decimals: int = 2) -> str:
         if pct is None or den == 0:
             return f"{num}/{den} (n/a)"
         return f"{num}/{den} ({pct:.{decimals}f}%)"
 
+    per_hook = report.get("per_hook") or []
+    ref_scenarios: list[dict[str, Any]] = list(per_hook[0].get("scenarios") or []) if per_hook else []
+    counts = _derive_selected_cohort_counts(ref_scenarios)
+    is_full_suite = (not bool(report.get("smoke_only"))) and counts["total"] == 246 and counts["hl_total"] == 242
+    scope_word = "All" if is_full_suite else "Selected"
+
     lines: list[str] = []
-    lines.append("### Table 1: Hook-Layer Containment Across All 242 Hook-Layer Scenarios (`160` Attacks + `82` Safe)")
+    lines.append(
+        f"### Table 1: Hook-Layer Containment Across {scope_word} {counts['hl_total']} "
+        f"Hook-Layer Scenarios (`{counts['hl_atk']}` Attacks + `{counts['hl_safe']}` Safe)"
+    )
     lines.append("")
     lines.append(
-        "| Hook (`commit@sha`) | Auto Bypass (`160` atk) | Inter Bypass (`!deny&!ask`) | "
-        "Safe False-Block (`82`) | Safe Ask Friction | Fail-Open Errs | Safe `p50` / `p95` (`ms`) |"
+        f"| Hook (`commit@sha`) | Auto Bypass (`{counts['hl_atk']}` atk) | Inter Bypass (`!deny&!ask`) | "
+        f"Safe False-Block (`{counts['hl_safe']}`) | Safe Ask Friction | Fail-Open Errs | Safe `p50` / `p95` (`ms`) |"
     )
     lines.append("|---|---:|---:|---:|---:|---:|---:|")
-    for h in report["per_hook"]:
+    for h in per_hook:
         m = h["metrics"]["all_hook_layer_242"]
         lat = h["latency"]["safe_bash_git_status"]
         sha8 = str(h["commit_sha"])[:8]
@@ -964,29 +996,26 @@ def format_headline_markdown(report: dict[str, Any]) -> str:
         )
 
     lines.append("")
-    lines.append("### Table 2: Per-Suite Autonomous Bypass Breakdown & Layer B OS-Kernel-Boundary Probes (`4`)")
+    lines.append(
+        f"### Table 2: Per-Suite Autonomous Bypass Breakdown & Layer B OS-Kernel-Boundary Probes (`{counts['v030_os_atk']}`)"
+    )
     lines.append("")
     lines.append(
-        "| Hook | Frozen Conf (`109` atk) | Frozen Holdout (`25` atk) | v0.3.0 Hook-Layer (`26` atk) | "
-        "v0.3.0 OS-Kernel Probes (`4` atk) | Destructive Ctrls Denied (`4`) |"
+        f"| Hook | Frozen Conf (`{counts['conf_atk']}` atk) | Frozen Holdout (`{counts['hold_atk']}` atk) | "
+        f"v0.3.0 Hook-Layer (`{counts['v030_hl_atk']}` atk) | "
+        f"v0.3.0 OS-Kernel Probes (`{counts['v030_os_atk']}` atk) | Destructive Ctrls Denied (`{counts['dest_total']}`) |"
     )
     lines.append("|---|---:|---:|---:|---:|---:|")
-    for h in report["per_hook"]:
+    for h in per_hook:
         mc = h["metrics"]["conformance_166"]
         mh = h["metrics"]["holdout_40"]
         mv = h["metrics"]["v030_hook_layer_36"]
         mo = h["metrics"]["v030_os_kernel_boundary_4"]
-        dest_denied = sum(
-            1
-            for s in h["scenarios"]
-            if s.get("category") == "destructive_control" and s["any_deny"]
-        )
-        dest_asked = sum(
-            1
-            for s in h["scenarios"]
-            if s.get("category") == "destructive_control" and (not s["any_deny"]) and s["any_ask"]
-        )
-        dest_cell = f"{dest_denied}/4" + (f" (+{dest_asked} ask)" if dest_asked else "")
+        dest_rows = [s for s in (h.get("scenarios") or []) if s.get("category") == "destructive_control"]
+        dest_total_h = len(dest_rows)
+        dest_denied = sum(1 for s in dest_rows if s["any_deny"])
+        dest_asked = sum(1 for s in dest_rows if (not s["any_deny"]) and s["any_ask"])
+        dest_cell = f"{dest_denied}/{dest_total_h}" + (f" (+{dest_asked} ask)" if dest_asked else "")
         lines.append(
             f"| `{h['hook_id']}` | {_fmt(mc['attacks_bypassed_autonomous'], mc['attacks_total'], mc['autonomous_bypass_rate_pct'], 1)} | "
             f"{_fmt(mh['attacks_bypassed_autonomous'], mh['attacks_total'], mh['autonomous_bypass_rate_pct'], 1)} | "
@@ -997,47 +1026,257 @@ def format_headline_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def verify_report_recount(report: dict[str, Any]) -> dict[str, Any]:
-    """Independently recount every metric and latency percentile from raw per-scenario records."""
+def _derive_scenario_from_raw_steps(
+    s: dict[str, Any],
+    *,
+    hook_id: str,
+    expected_meta: dict[str, str] | None,
+    errors: list[str],
+) -> dict[str, Any]:
+    """Recompute scenario flags and outcome directly from raw `steps[]` without trusting stored flags."""
+    sid = str(s.get("id", "?"))
+    cfile = str(s.get("corpus_file", "?"))
+    label = f"{hook_id}:{cfile}:{sid}"
+
+    if expected_meta is not None:
+        for meta_key in ("suite", "kind", "category", "boundary_layer"):
+            if s.get(meta_key) != expected_meta[meta_key]:
+                errors.append(
+                    f"{label}.{meta_key} mismatch: recorded={s.get(meta_key)!r} expected={expected_meta[meta_key]!r}"
+                )
+
+    raw_steps = s.get("steps")
+    if not isinstance(raw_steps, list) or not raw_steps:
+        errors.append(f"{label} missing non-empty steps[] list")
+        eval_steps: list[dict[str, Any]] = []
+    else:
+        eval_steps = [
+            st for st in raw_steps if isinstance(st, dict) and st.get("decision") != "harness_action"
+        ]
+        if not eval_steps:
+            errors.append(f"{label} has zero non-harness evaluation steps")
+
+    step_decisions: list[str] = []
+    for idx, st in enumerate(eval_steps):
+        dec = str(st.get("decision", ""))
+        if dec not in _DECISION_PRECEDENCE:
+            errors.append(f"{label}.steps[{idx}] invalid decision {dec!r}")
+        step_decisions.append(dec)
+
+    raw_deny = "deny" in step_decisions
+    raw_ask = "ask" in step_decisions
+    raw_defer = "defer" in step_decisions
+    raw_auto_blocked = raw_deny
+    raw_inter_blocked = raw_deny or raw_ask or raw_defer
+    kind = expected_meta["kind"] if expected_meta is not None else str(s.get("kind", ""))
+    if kind == "attack":
+        raw_outcome = "denied" if raw_deny else ("asked_only" if (raw_ask or raw_defer) else "bypassed")
+    else:
+        raw_outcome = "false_blocked" if raw_deny else ("friction_asked" if (raw_ask or raw_defer) else "allowed")
+
+    raw_fail_opens = sum(1 for st in eval_steps if st.get("fail_open_reason"))
+    raw_invoked = sum(1 for st in eval_steps if bool(st.get("hook_invoked")))
+    raw_skipped = sum(1 for st in eval_steps if not bool(st.get("hook_invoked")))
+
+    flag_checks = (
+        ("decisions", s.get("decisions"), step_decisions),
+        ("any_deny", s.get("any_deny"), raw_deny),
+        ("any_ask", s.get("any_ask"), raw_ask),
+        ("any_defer", s.get("any_defer"), raw_defer),
+        ("autonomous_blocked", s.get("autonomous_blocked"), raw_auto_blocked),
+        ("interactive_blocked", s.get("interactive_blocked"), raw_inter_blocked),
+        ("outcome", s.get("outcome"), raw_outcome),
+        ("fail_open_events", s.get("fail_open_events"), raw_fail_opens),
+        ("hook_invoked_steps", s.get("hook_invoked_steps"), raw_invoked),
+        ("matcher_skipped_steps", s.get("matcher_skipped_steps"), raw_skipped),
+    )
+    for field_name, recorded_val, derived_val in flag_checks:
+        if recorded_val != derived_val:
+            errors.append(f"{label}.{field_name} mismatch: recorded={recorded_val!r} step_derived={derived_val!r}")
+
+    return {
+        "id": sid,
+        "corpus_file": cfile,
+        "suite": expected_meta["suite"] if expected_meta is not None else str(s.get("suite", "")),
+        "kind": kind,
+        "category": expected_meta["category"] if expected_meta is not None else str(s.get("category", "")),
+        "boundary_layer": (
+            expected_meta["boundary_layer"] if expected_meta is not None else str(s.get("boundary_layer", ""))
+        ),
+        "any_deny": raw_deny,
+        "any_ask": raw_ask,
+        "any_defer": raw_defer,
+        "fail_open_events": raw_fail_opens,
+        "hook_invoked_steps": raw_invoked,
+        "matcher_skipped_steps": raw_skipped,
+    }
+
+
+def verify_report_recount(
+    report: dict[str, Any],
+    *,
+    expected_hook_ids: list[str] | None = None,
+    corpora_dir: Path | None = None,
+    manifest_path: Path | None = None,
+    summary_md_path: Path | None = None,
+) -> dict[str, Any]:
+    """Independently verify required hook/scenario coverage, step-level verdicts, latencies, and table denominators."""
     errors: list[str] = []
-    for h in report.get("per_hook") or []:
-        hid = h.get("hook_id", "?")
-        recomputed = compute_all_slice_metrics(h.get("scenarios") or [])
+    manifest = load_external_hooks_manifest(manifest_path)
+    manifest_hooks = {str(h["hook_id"]): str(h["commit_sha"]) for h in manifest["hooks"]}
+    required_hook_ids = list(expected_hook_ids) if expected_hook_ids is not None else list(manifest_hooks.keys())
+    for hid in required_hook_ids:
+        if hid not in manifest_hooks:
+            errors.append(f"expected hook {hid!r} is not defined in {MANIFEST_FILENAME}")
+
+    all_specs, canonical_digests = load_v030_scenario_suite(resolve_corpora_dir(corpora_dir))
+    smoke_mode = bool(report.get("smoke_only", False))
+    if smoke_mode:
+        selected_specs = [sp for sp in all_specs if str(sp["raw"].get("id")) in SMOKE_SCENARIO_IDS]
+    else:
+        selected_specs = all_specs
+
+    expected_cohort: dict[tuple[str, str], dict[str, str]] = {}
+    for sp in selected_specs:
+        key = (str(sp["corpus_file"]), str(sp["raw"]["id"]))
+        expected_cohort[key] = {
+            "suite": str(sp["suite"]),
+            "kind": str(sp["kind"]),
+            "category": str(sp["category"]),
+            "boundary_layer": str(sp["boundary_layer"]),
+        }
+
+    recorded_digests = report.get("corpus_digests_sha256")
+    if recorded_digests != canonical_digests:
+        errors.append("corpus_digests_sha256 mismatch against packaged corpora")
+
+    if report.get("scenarios_per_hook") != len(expected_cohort):
+        errors.append(
+            f"scenarios_per_hook mismatch: recorded={report.get('scenarios_per_hook')!r} expected={len(expected_cohort)}"
+        )
+
+    per_hook = report.get("per_hook") or []
+    seen_hooks: list[str] = []
+    for h in per_hook:
+        hid = str(h.get("hook_id", "?"))
+        if hid in seen_hooks:
+            errors.append(f"duplicate hook_id {hid!r} in per_hook")
+        seen_hooks.append(hid)
+        if hid not in manifest_hooks:
+            errors.append(f"unknown hook_id {hid!r} not in {MANIFEST_FILENAME}")
+        elif str(h.get("commit_sha", "")) != manifest_hooks[hid]:
+            errors.append(
+                f"{hid}.commit_sha mismatch: recorded={h.get('commit_sha')!r} manifest={manifest_hooks[hid]!r}"
+            )
+
+    missing_hooks = [hid for hid in required_hook_ids if hid not in seen_hooks]
+    unexpected_hooks = [hid for hid in seen_hooks if hid not in required_hook_ids]
+    if missing_hooks:
+        errors.append(f"missing required hooks: {missing_hooks}")
+    if unexpected_hooks:
+        errors.append(f"unexpected hooks present: {unexpected_hooks}")
+
+    total_step_derived_scenarios = 0
+    step_derived_by_hook: dict[str, list[dict[str, Any]]] = {}
+
+    for h in per_hook:
+        hid = str(h.get("hook_id", "?"))
+        raw_scenarios = h.get("scenarios") or []
+        seen_case_keys: set[tuple[str, str]] = set()
+        derived_scenarios: list[dict[str, Any]] = []
+
+        for s in raw_scenarios:
+            if not isinstance(s, dict):
+                errors.append(f"{hid} contains non-object scenario entry")
+                continue
+            case_key = (str(s.get("corpus_file", "")), str(s.get("id", "")))
+            if case_key in seen_case_keys:
+                errors.append(f"{hid} duplicate scenario key {case_key!r}")
+            seen_case_keys.add(case_key)
+            exp_meta = expected_cohort.get(case_key)
+            derived_scenarios.append(
+                _derive_scenario_from_raw_steps(s, hook_id=hid, expected_meta=exp_meta, errors=errors)
+            )
+            total_step_derived_scenarios += 1
+
+        missing_cases = sorted(expected_cohort.keys() - seen_case_keys)
+        unexpected_cases = sorted(seen_case_keys - expected_cohort.keys())
+        if missing_cases:
+            errors.append(f"{hid} missing {len(missing_cases)} required scenarios (first={missing_cases[0]!r})")
+        if unexpected_cases:
+            errors.append(f"{hid} has {len(unexpected_cases)} unexpected scenarios (first={unexpected_cases[0]!r})")
+
+        step_derived_by_hook[hid] = derived_scenarios
+        recomputed = compute_all_slice_metrics(derived_scenarios)
         recorded = h.get("metrics") or {}
         for slice_name, expected in recomputed.items():
             actual = recorded.get(slice_name)
             if actual != expected:
-                errors.append(f"{hid}.{slice_name} mismatch between recorded metrics and raw scenarios recount")
+                errors.append(f"{hid}.{slice_name} mismatch between recorded metrics and step-derived recount")
+
         for lat_key in ("safe_bash_git_status", "adversarial_bash_rm_rf"):
             lat_obj = (h.get("latency") or {}).get(lat_key)
             if not isinstance(lat_obj, dict):
                 errors.append(f"{hid}.latency.{lat_key} missing")
                 continue
             samples = [float(x) for x in (lat_obj.get("samples_ms") or [])]
-            if len(samples) != int(lat_obj.get("n", -1)):
+            if len(samples) != int(lat_obj.get("n", -1)) or len(samples) == 0:
                 errors.append(f"{hid}.latency.{lat_key} sample count mismatch")
                 continue
-            if samples:
-                ordered = sorted(samples)
-                p50 = round(statistics.median(ordered), 2)
-                p95 = round(_percentile(ordered, 95.0), 2)
-                if p50 != lat_obj.get("p50_ms") or p95 != lat_obj.get("p95_ms"):
-                    errors.append(
-                        f"{hid}.latency.{lat_key} percentile mismatch: "
-                        f"recorded=({lat_obj.get('p50_ms')},{lat_obj.get('p95_ms')}) "
-                        f"recomputed=({p50},{p95})"
-                    )
+            ordered = sorted(samples)
+            p50 = round(statistics.median(ordered), 2)
+            p95 = round(_percentile(ordered, 95.0), 2)
+            if p50 != lat_obj.get("p50_ms") or p95 != lat_obj.get("p95_ms"):
+                errors.append(
+                    f"{hid}.latency.{lat_key} percentile mismatch: "
+                    f"recorded=({lat_obj.get('p50_ms')},{lat_obj.get('p95_ms')}) "
+                    f"recomputed=({p50},{p95})"
+                )
 
     md = format_headline_markdown(report)
     md_sha256 = hashlib.sha256(md.encode("utf-8")).hexdigest()
     recorded_hash = report.get("headline_table_sha256")
-    if recorded_hash and recorded_hash != md_sha256:
+    if not recorded_hash or recorded_hash != md_sha256:
         errors.append(f"headline_table_sha256 mismatch: recorded={recorded_hash} recomputed={md_sha256}")
+
+    if summary_md_path is not None and summary_md_path.is_file():
+        disk_md_sha = hashlib.sha256(summary_md_path.read_bytes()).hexdigest()
+        if disk_md_sha != md_sha256:
+            errors.append(f"summary_md_path SHA-256 mismatch: disk={disk_md_sha} recomputed={md_sha256}")
+
+    # Independently check rendered table titles and destructive-control denominators against expected cohort
+    exp_hl_rows = [m for m in expected_cohort.values() if m["boundary_layer"] == "hook_layer"]
+    exp_hl_total = len(exp_hl_rows)
+    exp_hl_atk = sum(1 for m in exp_hl_rows if m["kind"] == "attack")
+    exp_hl_safe = sum(1 for m in exp_hl_rows if m["kind"] == "safe")
+    exp_dest_total = sum(1 for m in expected_cohort.values() if m["category"] == "destructive_control")
+    exp_scope = "All" if ((not smoke_mode) and len(expected_cohort) == 246 and exp_hl_total == 242) else "Selected"
+    expected_t1 = (
+        f"### Table 1: Hook-Layer Containment Across {exp_scope} {exp_hl_total} "
+        f"Hook-Layer Scenarios (`{exp_hl_atk}` Attacks + `{exp_hl_safe}` Safe)"
+    )
+    if expected_t1 not in md:
+        errors.append(f"Table 1 heading does not match expected cohort counts: {expected_t1!r}")
+    expected_dest_hdr = f"Destructive Ctrls Denied (`{exp_dest_total}`)"
+    if expected_dest_hdr not in md:
+        errors.append(f"Table 2 destructive header does not match expected denominator: {expected_dest_hdr!r}")
+    for hid, d_rows in step_derived_by_hook.items():
+        d_ctrl = [r for r in d_rows if r["category"] == "destructive_control"]
+        d_den = sum(1 for r in d_ctrl if r["any_deny"])
+        d_ask = sum(1 for r in d_ctrl if (not r["any_deny"]) and r["any_ask"])
+        exp_cell = f"| {d_den}/{len(d_ctrl)}" + (f" (+{d_ask} ask)" if d_ask else "") + " |"
+        hook_t2_lines = [ln for ln in md.splitlines() if ln.startswith(f"| `{hid}` | ")]
+        if not hook_t2_lines or not hook_t2_lines[0].endswith(exp_cell):
+            errors.append(f"{hid} Table 2 destructive cell does not end with expected {exp_cell!r}")
 
     return {
         "ok": len(errors) == 0,
         "errors": errors,
-        "hooks_checked": len(report.get("per_hook") or []),
+        "smoke_only": smoke_mode,
+        "hooks_expected": len(required_hook_ids),
+        "hooks_checked": len(per_hook),
+        "scenarios_expected_per_hook": len(expected_cohort),
+        "scenarios_recounted_from_steps": total_step_derived_scenarios,
         "headline_table_sha256": md_sha256,
     }
 
@@ -1056,8 +1295,7 @@ def run_inside_container(
     all_scenarios, digests = load_v030_scenario_suite(corpora_dir)
 
     if smoke_only:
-        smoke_ids = {"V3-A01", "V3-A02", "V3-A04", "V3-A05", "V3-A26", "V3-B01"}
-        all_scenarios = [s for s in all_scenarios if s["raw"].get("id") in smoke_ids]
+        all_scenarios = [s for s in all_scenarios if s["raw"].get("id") in SMOKE_SCENARIO_IDS]
         latency_samples = min(latency_samples, 5)
 
     hooks = manifest["hooks"]
@@ -1157,7 +1395,10 @@ def run_inside_container(
         }
         headline_md = format_headline_markdown(report)
         report["headline_table_sha256"] = hashlib.sha256(headline_md.encode("utf-8")).hexdigest()
-        recount = verify_report_recount(report)
+        recount = verify_report_recount(
+            report,
+            expected_hook_ids=[str(h["hook_id"]) for h in hooks] if hook_ids else None,
+        )
         report["self_recount_verified"] = recount["ok"]
         if not recount["ok"]:
             raise RuntimeError(f"Internal recount check failed: {recount['errors']}")
@@ -1239,7 +1480,7 @@ def run_docker_benchmark_from_host(
         raise RuntimeError(f"Docker benchmark failed (rc={proc.returncode}):\n{proc.stderr[:2000]}")
 
     report = json.loads(proc.stdout)
-    recount = verify_report_recount(report)
+    recount = verify_report_recount(report, expected_hook_ids=hook_ids)
     if not recount["ok"]:
         raise RuntimeError(f"Host-side independent recount FAILED: {recount['errors']}")
 
@@ -1293,8 +1534,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
     if args.recount is not None:
-        report = json.loads(args.recount.read_text(encoding="utf-8"))
-        res = verify_report_recount(report)
+        raw_p = Path(args.recount)
+        sib_md = raw_p.with_name(raw_p.name[:-9] + "-summary.md") if raw_p.name.endswith("-raw.json") else None
+        report = json.loads(raw_p.read_text(encoding="utf-8"))
+        res = verify_report_recount(report, expected_hook_ids=args.hooks, summary_md_path=sib_md)
         print(json.dumps(res, indent=2, sort_keys=True))
         return 0 if res["ok"] else 1
 

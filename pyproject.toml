@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "claude-hook-bench"
 version = "0.3.0"
-description = "Live execution-boundary verifier, zero-dependency stdlib RFC 8032 Ed25519 receipt/grant gate, and subprocess conformance benchmark for Claude Code PreToolUse hooks."
+description = "Isolated Docker PreToolUse containment benchmark (emulating Claude CLI 2.1.339 hook contract), sandbox execution-boundary verifier, and zero-dependency stdlib RFC 8032 Ed25519 gate."
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}
